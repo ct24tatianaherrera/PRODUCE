@@ -363,13 +363,15 @@ class ProduceAPITester:
         # Create Phonogram without ISRC (for validation testing)
         phonogram_no_isrc = {
             "title": "Test Song without ISRC",
-            "artist": "Another Test Artist",
+            "artist_id": artist_id,
+            "artist_name": "Test Artist Panama",
             "isrc": "",  # Empty ISRC for validation testing
             "catalog_id": catalog_id,
             "duration": "4:12",
             "release_date": "2024-02-20",
             "genre": "Rock",
-            "status": "active"
+            "status": "active",
+            "royalty_rate": 1.0
         }
         
         success, response = self.run_test(
