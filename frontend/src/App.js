@@ -107,14 +107,6 @@ function AppRoutes() {
         }
       />
       <Route
-        path="/settlements"
-        element={
-          <ProtectedRoute>
-            <Settlements />
-          </ProtectedRoute>
-        }
-      />
-      <Route
         path="/validation"
         element={
           <ProtectedRoute>
