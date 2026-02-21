@@ -1160,13 +1160,16 @@ async def get_phonogram(phonogram_id: str, current_user: dict = Depends(get_curr
         partner_name = partner["name"] if partner else "Unknown"
         partner_id = catalog["partner_id"]
     
-    return PhonogramResponse(
+    phonogram_data = {
         **phonogram,
-        catalog_name=catalog["name"] if catalog else "Unknown",
-        partner_name=partner_name,
-        partner_id=partner_id,
-        has_valid_isrc=bool(phonogram.get("isrc"))
-    )
+        "artist_id": phonogram.get("artist_id", ""),  # Fallback if missing
+        "catalog_name": catalog["name"] if catalog else "Unknown",
+        "partner_name": partner_name,
+        "partner_id": partner_id,
+        "has_valid_isrc": bool(phonogram.get("isrc"))
+    }
+    
+    return PhonogramResponse(**phonogram_data)
 
 @api_router.get("/phonograms/{phonogram_id}/profile")
 async def get_phonogram_profile(phonogram_id: str, current_user: dict = Depends(get_current_user)):
