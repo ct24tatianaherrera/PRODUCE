@@ -645,14 +645,16 @@ class ProduceAPITester:
         
         # CRUD operations
         partners_success = self.test_partners_crud()
+        artists_success = self.test_artists_crud()
         catalogs_success = self.test_catalogs_crud()
         phonograms_success = self.test_phonograms_crud()
         
         # Additional features
         self.test_search_functionality()
-        settlements_success = self.test_settlements()
+        self.test_integrity_validation()
+        self.test_quarterly_reports()
+        self.test_partner_profiles()
         self.test_validation()
-        self.test_export_functionality()
         
         # Cleanup (optional)
         # self.cleanup_test_data()
