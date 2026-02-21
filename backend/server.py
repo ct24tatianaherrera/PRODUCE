@@ -1132,13 +1132,17 @@ async def get_phonograms(
             partner_name = partner["name"] if partner else "Unknown"
             partner_id_val = catalog["partner_id"]
         
-        result.append(PhonogramResponse(
+        # Ensure required fields are present for response model
+        phonogram_data = {
             **p,
-            catalog_name=catalog["name"] if catalog else "Unknown",
-            partner_name=partner_name,
-            partner_id=partner_id_val,
-            has_valid_isrc=bool(p.get("isrc"))
-        ))
+            "artist_id": p.get("artist_id", ""),  # Fallback if missing
+            "catalog_name": catalog["name"] if catalog else "Unknown",
+            "partner_name": partner_name,
+            "partner_id": partner_id_val,
+            "has_valid_isrc": bool(p.get("isrc"))
+        }
+        
+        result.append(PhonogramResponse(**phonogram_data))
     
     return result
 
