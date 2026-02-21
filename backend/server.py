@@ -961,7 +961,7 @@ async def get_partner_profile(partner_id: str, current_user: dict = Depends(get_
     # Enrich catalogs with counts
     for cat in catalogs:
         cat["phonograms_count"] = len([p for p in phonograms if p["catalog_id"] == cat["id"]])
-        cat["artists"] = list(set([p["artist_name"] for p in phonograms if p["catalog_id"] == cat["id"]]))
+        cat["artists"] = list(set([p.get("artist_name", "") for p in phonograms if p["catalog_id"] == cat["id"] and p.get("artist_name")]))
     
     return {
         "partner": partner,
