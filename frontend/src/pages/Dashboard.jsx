@@ -12,8 +12,6 @@ import {
   FolderOpen,
   Music,
   AlertTriangle,
-  FileText,
-  DollarSign,
   Plus,
   ArrowRight,
   TrendingUp
@@ -78,30 +76,13 @@ const Dashboard = () => {
       lightColor: 'bg-amber-50',
       path: '/validation',
       highlight: (metrics?.phonograms_without_isrc || 0) > 0
-    },
-    {
-      title: t('dashboard.pendingSettlements'),
-      value: metrics?.pending_settlements || 0,
-      icon: FileText,
-      color: 'bg-rose-500',
-      lightColor: 'bg-rose-50',
-      path: '/settlements'
-    },
-    {
-      title: t('dashboard.pendingAmount'),
-      value: `$${(metrics?.pending_amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
-      icon: DollarSign,
-      color: 'bg-cyan-500',
-      lightColor: 'bg-cyan-50',
-      path: '/settlements'
     }
   ];
 
   const quickActions = [
     { label: t('partners.addNew'), icon: Users, path: '/partners', action: 'create' },
     { label: t('catalogs.addNew'), icon: FolderOpen, path: '/catalogs', action: 'create' },
-    { label: t('phonograms.addNew'), icon: Music, path: '/phonograms', action: 'create' },
-    { label: t('settlements.generateNew'), icon: FileText, path: '/settlements', action: 'generate' }
+    { label: t('phonograms.addNew'), icon: Music, path: '/phonograms', action: 'create' }
   ];
 
   if (loading) {
