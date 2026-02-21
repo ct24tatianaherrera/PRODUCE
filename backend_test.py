@@ -435,6 +435,79 @@ class ProduceAPITester:
         
         return success
 
+    def test_integrity_validation(self):
+        """Test integrity validation system"""
+        self.log("=== Testing Integrity Validation ===")
+        
+        success, issues = self.run_test(
+            "Get Integrity Issues", "GET", "integrity/check", 200
+        )
+        
+        if success:
+            self.log(f"Found {len(issues)} integrity issues:")
+            red_issues = [i for i in issues if i.get('severity') == 'red']
+            yellow_issues = [i for i in issues if i.get('severity') == 'yellow']
+            
+            self.log(f"  - Critical (red): {len(red_issues)}")
+            self.log(f"  - Warnings (yellow): {len(yellow_issues)}")
+            
+            # Show a few examples
+            for issue in issues[:3]:
+                self.log(f"  - {issue.get('entity_type', 'unknown')}: {issue.get('message', 'No message')}")
+        
+        return success
+
+    def test_quarterly_reports(self):
+        """Test quarterly report generation"""
+        self.log("=== Testing Quarterly Reports ===")
+        
+        # Generate quarterly report
+        success, reports = self.run_test(
+            "Generate Quarterly Report", "GET", "reports/quarterly?year=2024&quarter=1", 200
+        )
+        
+        if success:
+            self.log(f"Generated report with {len(reports)} partner entries")
+            total_amount = sum(r.get('total_amount', 0) for r in reports)
+            total_phonograms = sum(r.get('phonograms_count', 0) for r in reports)
+            self.log(f"Total amount: ${total_amount:.2f}, Total phonograms: {total_phonograms}")
+        
+        # Test export functionality
+        success, export_data = self.run_test(
+            "Export Quarterly Report (CSV)", "GET", "reports/export?year=2024&quarter=1&format=csv", 200
+        )
+        
+        if success:
+            self.log(f"Export successful, format: {export_data.get('format', 'unknown')}")
+        
+        return success
+
+    def test_partner_profiles(self):
+        """Test partner 360 profiles"""
+        self.log("=== Testing Partner 360 Profiles ===")
+        
+        if not self.created_items['partners']:
+            self.log("❌ No partners available for profile testing", "ERROR")
+            return False
+        
+        partner_id = self.created_items['partners'][0]
+        
+        success, profile = self.run_test(
+            "Get Partner 360 Profile", "GET", f"partners/{partner_id}/profile", 200
+        )
+        
+        if success:
+            partner_name = profile.get('partner', {}).get('name', 'Unknown')
+            catalogs_count = profile.get('catalogs_count', 0)
+            phonograms_count = profile.get('phonograms_count', 0)
+            
+            self.log(f"Partner profile: {partner_name}")
+            self.log(f"  - Catalogs: {catalogs_count}")
+            self.log(f"  - Phonograms: {phonograms_count}")
+            self.log(f"  - Has bank details: {profile.get('has_complete_bank_details', False)}")
+        
+        return success
+
     def test_settlements(self):
         """Test settlement generation and management"""
         self.log("=== Testing Settlements ===")
