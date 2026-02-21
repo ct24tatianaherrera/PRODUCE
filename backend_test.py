@@ -263,6 +263,65 @@ class ProduceAPITester:
         
         return success
 
+    def test_artists_crud(self):
+        """Test Artists CRUD operations"""
+        self.log("=== Testing Artists CRUD ===")
+        
+        # Create Artist
+        artist_data = {
+            "name": "Test Artist Panama",
+            "biography": "Test artist for PRODUCE system validation",
+            "country": "Panama", 
+            "genres": ["Pop", "Latin"],
+            "status": "active"
+        }
+        
+        success, response = self.run_test(
+            "Create Artist", "POST", "artists", 201, artist_data
+        )
+        
+        if not success:
+            return False
+        
+        artist_id = response.get('id')
+        if artist_id:
+            self.created_items['artists'] = self.created_items.get('artists', [])
+            self.created_items['artists'].append(artist_id)
+            
+        # Read Artist
+        success, _ = self.run_test(
+            "Get Artist by ID", "GET", f"artists/{artist_id}", 200
+        )
+        if not success:
+            return False
+            
+        # List Artists
+        success, artists_list = self.run_test(
+            "List Artists", "GET", "artists", 200
+        )
+        if not success:
+            return False
+            
+        self.log(f"Found {len(artists_list)} artists")
+        
+        # Update Artist
+        update_data = {
+            "biography": "Updated artist biography for testing",
+            "country": "Panama"
+        }
+        success, _ = self.run_test(
+            "Update Artist", "PUT", f"artists/{artist_id}", 200, update_data
+        )
+        
+        # Get Artist Profile (360 view)
+        success, profile = self.run_test(
+            "Get Artist 360 Profile", "GET", f"artists/{artist_id}/profile", 200
+        )
+        if success:
+            self.log(f"Artist profile: {profile.get('artist', {}).get('name', 'Unknown')} - {profile.get('phonograms_count', 0)} phonograms")
+        
+        return success
+
     def test_phonograms_crud(self):
         """Test Phonograms CRUD operations"""
         self.log("=== Testing Phonograms CRUD ===")
@@ -270,19 +329,26 @@ class ProduceAPITester:
         if not self.created_items['catalogs']:
             self.log("❌ No catalogs available for phonogram testing", "ERROR")
             return False
+            
+        if not self.created_items.get('artists'):
+            self.log("❌ No artists available for phonogram testing", "ERROR") 
+            return False
         
         catalog_id = self.created_items['catalogs'][0]
+        artist_id = self.created_items['artists'][0]
         
         # Create Phonogram with ISRC
         phonogram_data = {
             "title": "Test Song with ISRC",
-            "artist": "Test Artist",
+            "artist_id": artist_id,
+            "artist_name": "Test Artist Panama",
             "isrc": "USTEST2024001",
             "catalog_id": catalog_id,
             "duration": "3:45",
             "release_date": "2024-01-15",
             "genre": "Pop",
-            "status": "active"
+            "status": "active",
+            "royalty_rate": 1.0
         }
         
         success, response = self.run_test(
