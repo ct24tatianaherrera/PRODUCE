@@ -7,12 +7,10 @@ import {
   Users,
   FolderOpen,
   Music,
-  FileText,
   AlertTriangle,
   LogOut,
   Disc3,
-  Search,
-  Settings
+  Search
 } from 'lucide-react';
 
 const Sidebar = () => {
@@ -31,7 +29,6 @@ const Sidebar = () => {
     { path: '/partners', icon: Users, label: t('nav.partners') },
     { path: '/catalogs', icon: FolderOpen, label: t('nav.catalogs') },
     { path: '/phonograms', icon: Music, label: t('nav.phonograms') },
-    { path: '/settlements', icon: FileText, label: t('nav.settlements') },
     { path: '/validation', icon: AlertTriangle, label: t('nav.validation') },
   ];
 

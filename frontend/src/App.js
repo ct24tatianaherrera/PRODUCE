@@ -12,7 +12,6 @@ import UniversalSearch from "./pages/UniversalSearch";
 import Partners from "./pages/Partners";
 import Catalogs from "./pages/Catalogs";
 import Phonograms from "./pages/Phonograms";
-import Settlements from "./pages/Settlements";
 import Validation from "./pages/Validation";
 
 // Protected Route Component
