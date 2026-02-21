@@ -222,20 +222,7 @@ const Dashboard = () => {
                     </p>
                   </div>
                 )}
-                {(metrics?.pending_settlements || 0) > 0 && (
-                  <div 
-                    className="p-3 rounded-lg bg-blue-50 border border-blue-200 cursor-pointer hover:bg-blue-100 transition-colors"
-                    onClick={() => navigate('/settlements')}
-                  >
-                    <p className="text-sm font-medium text-blue-800">
-                      {metrics?.pending_settlements} liquidaciones pendientes
-                    </p>
-                    <p className="text-xs text-blue-600 mt-1">
-                      Monto total: ${(metrics?.pending_amount || 0).toLocaleString()}
-                    </p>
-                  </div>
-                )}
-                {(metrics?.phonograms_without_isrc || 0) === 0 && (metrics?.pending_settlements || 0) === 0 && (
+                {(metrics?.phonograms_without_isrc || 0) === 0 && (
                   <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200">
                     <p className="text-sm font-medium text-emerald-800">
                       Todo en orden
