@@ -508,6 +508,21 @@ class ProduceAPITester:
         
         return success
 
+    def test_validation(self):
+        """Test ISRC validation"""
+        self.log("=== Testing ISRC Validation ===")
+        
+        success, invalid_list = self.run_test(
+            "Get Invalid ISRC Phonograms", "GET", "validation/isrc", 200
+        )
+        
+        if success:
+            self.log(f"Found {len(invalid_list)} phonograms with missing/invalid ISRC")
+            for item in invalid_list[:3]:  # Show first 3
+                self.log(f"  - {item.get('title', 'Unknown')} by {item.get('artist_name', 'Unknown')}")
+        
+        return success
+
     def cleanup_test_data(self):
         """Clean up test data (optional)"""
         self.log("=== Cleaning Up Test Data ===")
