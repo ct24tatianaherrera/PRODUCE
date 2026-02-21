@@ -598,7 +598,7 @@ class ProduceAPITester:
         cleanup_success = True
         
         # Delete phonograms first (dependent on catalogs)
-        for phonogram_id in self.created_items['phonograms']:
+        for phonogram_id in self.created_items.get('phonograms', []):
             success, _ = self.run_test(
                 f"Delete Phonogram {phonogram_id[:8]}...", 
                 "DELETE", f"phonograms/{phonogram_id}", 200
@@ -607,7 +607,7 @@ class ProduceAPITester:
                 cleanup_success = False
         
         # Delete catalogs (dependent on partners)
-        for catalog_id in self.created_items['catalogs']:
+        for catalog_id in self.created_items.get('catalogs', []):
             success, _ = self.run_test(
                 f"Delete Catalog {catalog_id[:8]}...", 
                 "DELETE", f"catalogs/{catalog_id}", 200
@@ -615,8 +615,17 @@ class ProduceAPITester:
             if not success:
                 cleanup_success = False
         
+        # Delete artists
+        for artist_id in self.created_items.get('artists', []):
+            success, _ = self.run_test(
+                f"Delete Artist {artist_id[:8]}...", 
+                "DELETE", f"artists/{artist_id}", 200
+            )
+            if not success:
+                cleanup_success = False
+        
         # Delete partners
-        for partner_id in self.created_items['partners']:
+        for partner_id in self.created_items.get('partners', []):
             success, _ = self.run_test(
                 f"Delete Partner {partner_id[:8]}...", 
                 "DELETE", f"partners/{partner_id}", 200
