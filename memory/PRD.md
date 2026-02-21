@@ -1,63 +1,53 @@
-# PRODUCE - Sistema de Gestión Interna
+# PRODUCE - Sistema de Gestión 360°
 ## Sociedad Panameña de Productores Fonográficos
 
 ### Problem Statement Original
-Aplicación web de gestión interna para PRODUCE para eliminar la búsqueda manual en carpetas de la nube y centralizar socios, catálogos y fonogramas en una interfaz moderna y rápida.
+Sistema web de gestión interna para PRODUCE con motor de ingesta de datos Excel, perfiles 360° de entidades, inteligencia de negocio con consolidación automática de artistas, validador de integridad, buscador Spotlight y reportes cuatrimestrales.
 
 ### User Personas
-1. **Administrador PRODUCE**: Empleado interno que gestiona socios, catálogos y fonogramas
-2. **Operador de Liquidaciones**: Personal encargado de generar reportes de pago cuatrimestrales
+1. **Administrador PRODUCE**: Gestiona socios, artistas, catálogos y fonogramas
+2. **Operador de Datos**: Importa y valida datos masivos desde Excel
+3. **Analista**: Genera reportes cuatrimestrales de pagos
 
-### Core Requirements (Estáticos)
-- [ ] Dashboard con métricas principales
-- [ ] Buscador Universal (Smart Search)
-- [ ] CRUD de Socios con datos bancarios
-- [ ] CRUD de Catálogos vinculados a socios
-- [ ] CRUD de Fonogramas con ISRC
-- [ ] Módulo de Liquidación cuatrimestral
-- [ ] Validación de ISRC (campos vacíos resaltados)
-- [ ] Exportación a PDF/Excel
-- [ ] Autenticación JWT
-- [ ] Soporte multiidioma (ES/EN)
+### Core Requirements
 
-### What's Been Implemented (Feb 2026)
-- [x] Autenticación JWT para trabajadores internos
-- [x] Dashboard con 6 métricas principales
-- [x] Buscador Universal con filtros por tipo (socio/catálogo/fonograma)
-- [x] CRUD completo de Socios (con datos bancarios, RUC, documentos)
-- [x] CRUD completo de Catálogos (vinculados a socios)
-- [x] CRUD completo de Fonogramas (con validación ISRC)
-- [x] Módulo de Liquidación (generación de reportes cuatrimestrales)
-- [x] Exportación a CSV/JSON
-- [x] Validación ISRC (resaltado en rojo para campos vacíos)
-- [x] Consolidación de artistas por socio legal
-- [x] Selector de idioma (Español/Inglés)
-- [x] Diseño azul corporativo profesional
-- [x] Interfaz responsive
+#### Motor de Ingesta de Datos
+- [x] Importación masiva desde Excel (.xlsx) y CSV
+- [x] Mapeo automático de columnas (Socio, RUC, Catálogo, Artista, Título, ISRC)
+- [x] Creación/actualización sin duplicados
+- [x] Vinculación relacional automática
+
+#### Perfiles 360°
+- [x] Perfil de Artista: Biografía, catálogos, fonogramas, socios recaudadores
+- [x] Perfil de Socio: Datos bancarios, RUC, catálogos, artistas, total acumulado
+- [x] Perfil de Fonograma: Datos técnicos, trazabilidad de pago
+
+#### Inteligencia de Negocio
+- [x] Consolidación automática de artistas por nombre
+- [x] Validador de integridad con semáforo (rojo/amarillo/verde)
+- [x] Detección de perfiles incompletos
+
+#### UX Avanzada
+- [x] Buscador Spotlight (⌘K) con resultados en tiempo real
+- [x] Reportes cuatrimestrales con exportación CSV
+- [x] Dashboard con métricas y alertas
 
 ### Architecture
 - **Frontend**: React 19 + Shadcn UI + Tailwind CSS
-- **Backend**: FastAPI (Python)
+- **Backend**: FastAPI (Python) con endpoints para importación, perfiles y reportes
 - **Database**: MongoDB
-- **Auth**: JWT con bcrypt
 
-### Prioritized Backlog
-
-#### P0 (Crítico)
-- [x] Todas las funcionalidades core implementadas
-
-#### P1 (Alta Prioridad)
-- [ ] Exportación a PDF con logo de PRODUCE
-- [ ] Subida de documentos adjuntos para socios
-- [ ] Notificaciones por email para liquidaciones
-
-#### P2 (Media Prioridad)
-- [ ] Histórico de cambios (audit log)
-- [ ] Dashboard de analytics avanzado
-- [ ] Consolidación automática de artistas duplicados
-- [ ] Integración con servicios externos de validación ISRC
+### What's Been Implemented (Feb 2026)
+- [x] Motor de ingesta Excel/CSV
+- [x] Perfiles 360 para Artistas, Socios y Fonogramas
+- [x] Validación de integridad con semáforo
+- [x] Buscador Spotlight (⌘K)
+- [x] Reportes cuatrimestrales
+- [x] CRUD completo de todas las entidades
+- [x] Autenticación JWT
+- [x] Sidebar organizado por secciones
 
 ### Next Tasks
-1. Implementar exportación PDF profesional con logo
-2. Agregar carga de documentos adjuntos para socios
-3. Sistema de notificaciones para liquidaciones pendientes
+1. Agregar vista previa de datos antes de confirmar importación
+2. Exportación a PDF con formato profesional
+3. Notificaciones por email para alertas de integridad
