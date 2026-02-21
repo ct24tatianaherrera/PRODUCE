@@ -23,9 +23,9 @@ client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
 # JWT Configuration
-JWT_SECRET = os.environ.get('JWT_SECRET', 'produce-panama-secret-key-2024')
+JWT_SECRET = os.environ.get('JWT_SECRET', 'produce-panama-secret-key-2024-secure-32bytes')
 JWT_ALGORITHM = "HS256"
-JWT_EXPIRATION_HOURS = 24
+JWT_EXPIRATION_HOURS = 72  # Extended for better UX
 
 # Create the main app
 app = FastAPI(title="PRODUCE Management System API")
