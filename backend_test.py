@@ -19,9 +19,9 @@ class ProduceAPITester:
         self.tests_passed = 0
         self.created_items = {
             'partners': [],
+            'artists': [],
             'catalogs': [],
-            'phonograms': [],
-            'settlements': []
+            'phonograms': []
         }
 
     def log(self, message: str, status: str = "INFO"):
