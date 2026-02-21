@@ -561,7 +561,7 @@ class ProduceAPITester:
         if success:
             self.log(f"Found {len(invalid_list)} phonograms with missing/invalid ISRC")
             for item in invalid_list[:3]:  # Show first 3
-                self.log(f"  - {item.get('title', 'Unknown')} by {item.get('artist', 'Unknown')}")
+                self.log(f"  - {item.get('title', 'Unknown')} by {item.get('artist_name', 'Unknown')}")
         
         return success
 
