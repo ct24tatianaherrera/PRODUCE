@@ -8,13 +8,8 @@ import Header from '../components/Layout/Header';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import {
-  Users,
-  FolderOpen,
-  Music,
-  AlertTriangle,
-  Plus,
-  ArrowRight,
-  TrendingUp
+  Users, User, FolderOpen, Music, AlertTriangle, Plus, ArrowRight,
+  TrendingUp, Upload, Shield, FileText, Command, Search
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -45,7 +40,7 @@ const Dashboard = () => {
 
   const metricCards = [
     {
-      title: t('dashboard.totalPartners'),
+      title: 'Total Socios',
       value: metrics?.total_partners || 0,
       icon: Users,
       color: 'bg-blue-500',
@@ -53,7 +48,15 @@ const Dashboard = () => {
       path: '/partners'
     },
     {
-      title: t('dashboard.totalCatalogs'),
+      title: 'Total Artistas',
+      value: metrics?.total_artists || 0,
+      icon: User,
+      color: 'bg-purple-500',
+      lightColor: 'bg-purple-50',
+      path: '/artists'
+    },
+    {
+      title: 'Total Catálogos',
       value: metrics?.total_catalogs || 0,
       icon: FolderOpen,
       color: 'bg-emerald-500',
@@ -61,28 +64,49 @@ const Dashboard = () => {
       path: '/catalogs'
     },
     {
-      title: t('dashboard.totalPhonograms'),
+      title: 'Total Fonogramas',
       value: metrics?.total_phonograms || 0,
       icon: Music,
       color: 'bg-violet-500',
       lightColor: 'bg-violet-50',
       path: '/phonograms'
-    },
+    }
+  ];
+
+  const alertCards = [
     {
-      title: t('dashboard.phonogramsWithoutIsrc'),
+      title: 'Fonogramas sin ISRC',
       value: metrics?.phonograms_without_isrc || 0,
       icon: AlertTriangle,
-      color: 'bg-amber-500',
-      lightColor: 'bg-amber-50',
-      path: '/validation',
-      highlight: (metrics?.phonograms_without_isrc || 0) > 0
+      color: 'text-amber-600',
+      bgColor: 'bg-amber-50',
+      path: '/integrity',
+      show: (metrics?.phonograms_without_isrc || 0) > 0
+    },
+    {
+      title: 'Socios sin Banco',
+      value: metrics?.partners_without_bank || 0,
+      icon: Users,
+      color: 'text-red-600',
+      bgColor: 'bg-red-50',
+      path: '/integrity',
+      show: (metrics?.partners_without_bank || 0) > 0
+    },
+    {
+      title: 'Artistas sin Fonogramas',
+      value: metrics?.artists_without_phonograms || 0,
+      icon: User,
+      color: 'text-orange-600',
+      bgColor: 'bg-orange-50',
+      path: '/integrity',
+      show: (metrics?.artists_without_phonograms || 0) > 0
     }
   ];
 
   const quickActions = [
-    { label: t('partners.addNew'), icon: Users, path: '/partners', action: 'create' },
-    { label: t('catalogs.addNew'), icon: FolderOpen, path: '/catalogs', action: 'create' },
-    { label: t('phonograms.addNew'), icon: Music, path: '/phonograms', action: 'create' }
+    { label: 'Importar Excel', icon: Upload, path: '/import', description: 'Carga masiva de datos' },
+    { label: 'Validar Datos', icon: Shield, path: '/integrity', description: 'Verificar integridad' },
+    { label: 'Generar Reporte', icon: FileText, path: '/reports', description: 'Reporte cuatrimestral' }
   ];
 
   if (loading) {
@@ -97,27 +121,38 @@ const Dashboard = () => {
 
   return (
     <MainLayout>
-      <Header title={t('dashboard.title')} />
+      <Header title="Panel Principal" />
       
       <div className="p-6" data-testid="dashboard-content">
         {/* Welcome Banner */}
         <div className="mb-8 p-6 rounded-2xl bg-gradient-to-r from-[hsl(213,50%,20%)] to-[hsl(217,91%,40%)] text-white">
-          <h2 className="text-2xl font-bold font-['Outfit'] mb-2">
-            {t('dashboard.welcome')}, {user?.name?.split(' ')[0] || 'Usuario'}
-          </h2>
-          <p className="text-blue-100 text-sm">
-            Sistema de Gestión Interna - PRODUCE Panamá
-          </p>
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-2xl font-bold font-['Outfit'] mb-2">
+                Bienvenido, {user?.name?.split(' ')[0] || 'Usuario'}
+              </h2>
+              <p className="text-blue-100 text-sm">
+                Sistema de Gestión 360° - PRODUCE Panamá
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              className="bg-white/20 text-white hover:bg-white/30 border-0"
+              onClick={() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }))}
+            >
+              <Search className="w-4 h-4 mr-2" />
+              Buscar
+              <kbd className="ml-2 px-1.5 py-0.5 bg-white/20 rounded text-xs">⌘K</kbd>
+            </Button>
+          </div>
         </div>
 
         {/* Metrics Grid */}
-        <div className="dashboard-grid mb-8" data-testid="metrics-grid">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8" data-testid="metrics-grid">
           {metricCards.map((card, index) => (
             <Card
               key={index}
-              className={`metric-card card-hover cursor-pointer border-0 shadow-sm ${
-                card.highlight ? 'ring-2 ring-amber-400' : ''
-              }`}
+              className="metric-card card-hover cursor-pointer border-0 shadow-sm"
               onClick={() => navigate(card.path)}
               data-testid={`metric-card-${index}`}
             >
@@ -135,12 +170,6 @@ const Dashboard = () => {
                     <card.icon className={`w-6 h-6 ${card.color.replace('bg-', 'text-')}`} />
                   </div>
                 </div>
-                {card.highlight && (
-                  <div className="mt-3 flex items-center gap-1 text-amber-600 text-xs font-medium">
-                    <AlertTriangle className="w-3 h-3" />
-                    Requiere atención
-                  </div>
-                )}
               </CardContent>
             </Card>
           ))}
@@ -149,13 +178,13 @@ const Dashboard = () => {
         {/* Quick Actions */}
         <div className="mb-8">
           <h3 className="text-lg font-semibold text-[hsl(213,50%,15%)] mb-4 font-['Outfit']">
-            {t('dashboard.quickActions')}
+            Acciones Rápidas
           </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {quickActions.map((action, index) => (
               <button
                 key={index}
-                onClick={() => navigate(action.path, { state: { action: action.action } })}
+                onClick={() => navigate(action.path)}
                 className="quick-action-card text-left"
                 data-testid={`quick-action-${index}`}
               >
@@ -164,17 +193,63 @@ const Dashboard = () => {
                 </div>
                 <div className="flex-1">
                   <p className="font-medium text-[hsl(213,50%,15%)]">{action.label}</p>
-                  <p className="text-xs text-muted-foreground flex items-center gap-1 mt-1">
-                    {t('common.create')} <ArrowRight className="w-3 h-3" />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {action.description}
                   </p>
                 </div>
+                <ArrowRight className="w-4 h-4 text-muted-foreground" />
               </button>
             ))}
           </div>
         </div>
 
-        {/* Info Cards */}
+        {/* Alerts & Summary */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Alerts */}
+          <Card className="border-0 shadow-sm">
+            <CardHeader>
+              <CardTitle className="text-base font-semibold flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-amber-500" />
+                Alertas del Sistema
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-3">
+                {alertCards.filter(a => a.show).length > 0 ? (
+                  alertCards.filter(a => a.show).map((alert, index) => (
+                    <div
+                      key={index}
+                      className={`p-3 rounded-lg ${alert.bgColor} cursor-pointer hover:opacity-80 transition-opacity`}
+                      onClick={() => navigate(alert.path)}
+                    >
+                      <div className="flex items-center gap-3">
+                        <alert.icon className={`w-5 h-5 ${alert.color}`} />
+                        <div className="flex-1">
+                          <p className={`text-sm font-medium ${alert.color}`}>
+                            {alert.value} {alert.title.toLowerCase()}
+                          </p>
+                          <p className={`text-xs ${alert.color} opacity-75`}>
+                            Haga clic para revisar
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200">
+                    <p className="text-sm font-medium text-emerald-800">
+                      Todo en orden
+                    </p>
+                    <p className="text-xs text-emerald-600 mt-1">
+                      No hay alertas pendientes
+                    </p>
+                  </div>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Summary */}
           <Card className="border-0 shadow-sm">
             <CardHeader>
               <CardTitle className="text-base font-semibold flex items-center gap-2">
@@ -185,53 +260,29 @@ const Dashboard = () => {
             <CardContent>
               <div className="space-y-4">
                 <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
-                  <span className="text-sm text-muted-foreground">Socios Activos</span>
+                  <span className="text-sm text-muted-foreground flex items-center gap-2">
+                    <Users className="w-4 h-4" /> Socios Activos
+                  </span>
                   <span className="font-semibold">{metrics?.total_partners || 0}</span>
                 </div>
                 <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
-                  <span className="text-sm text-muted-foreground">Catálogos Registrados</span>
+                  <span className="text-sm text-muted-foreground flex items-center gap-2">
+                    <User className="w-4 h-4" /> Artistas Registrados
+                  </span>
+                  <span className="font-semibold">{metrics?.total_artists || 0}</span>
+                </div>
+                <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
+                  <span className="text-sm text-muted-foreground flex items-center gap-2">
+                    <FolderOpen className="w-4 h-4" /> Catálogos
+                  </span>
                   <span className="font-semibold">{metrics?.total_catalogs || 0}</span>
                 </div>
                 <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
-                  <span className="text-sm text-muted-foreground">Fonogramas Totales</span>
+                  <span className="text-sm text-muted-foreground flex items-center gap-2">
+                    <Music className="w-4 h-4" /> Fonogramas Totales
+                  </span>
                   <span className="font-semibold">{metrics?.total_phonograms || 0}</span>
                 </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="border-0 shadow-sm">
-            <CardHeader>
-              <CardTitle className="text-base font-semibold flex items-center gap-2">
-                <AlertTriangle className="w-5 h-5 text-amber-500" />
-                Alertas del Sistema
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-3">
-                {(metrics?.phonograms_without_isrc || 0) > 0 && (
-                  <div 
-                    className="p-3 rounded-lg bg-amber-50 border border-amber-200 cursor-pointer hover:bg-amber-100 transition-colors"
-                    onClick={() => navigate('/validation')}
-                  >
-                    <p className="text-sm font-medium text-amber-800">
-                      {metrics?.phonograms_without_isrc} fonogramas sin ISRC
-                    </p>
-                    <p className="text-xs text-amber-600 mt-1">
-                      Haga clic para revisar y corregir
-                    </p>
-                  </div>
-                )}
-                {(metrics?.phonograms_without_isrc || 0) === 0 && (
-                  <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200">
-                    <p className="text-sm font-medium text-emerald-800">
-                      Todo en orden
-                    </p>
-                    <p className="text-xs text-emerald-600 mt-1">
-                      No hay alertas pendientes
-                    </p>
-                  </div>
-                )}
               </div>
             </CardContent>
           </Card>
