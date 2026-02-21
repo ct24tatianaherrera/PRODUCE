@@ -5,12 +5,17 @@ import { useLanguage } from '../../contexts/LanguageContext';
 import {
   LayoutDashboard,
   Users,
+  User,
   FolderOpen,
   Music,
   AlertTriangle,
   LogOut,
   Disc3,
-  Search
+  Search,
+  Upload,
+  Shield,
+  FileText,
+  Command
 } from 'lucide-react';
 
 const Sidebar = () => {
@@ -24,12 +29,17 @@ const Sidebar = () => {
   };
 
   const navItems = [
-    { path: '/dashboard', icon: LayoutDashboard, label: t('nav.dashboard') },
-    { path: '/search', icon: Search, label: t('search.title') },
-    { path: '/partners', icon: Users, label: t('nav.partners') },
-    { path: '/catalogs', icon: FolderOpen, label: t('nav.catalogs') },
-    { path: '/phonograms', icon: Music, label: t('nav.phonograms') },
-    { path: '/validation', icon: AlertTriangle, label: t('nav.validation') },
+    { path: '/dashboard', icon: LayoutDashboard, label: 'Panel Principal' },
+    { path: '/search', icon: Search, label: 'Búsqueda' },
+    { divider: true, label: 'Entidades' },
+    { path: '/partners', icon: Users, label: 'Socios' },
+    { path: '/artists', icon: User, label: 'Artistas' },
+    { path: '/catalogs', icon: FolderOpen, label: 'Catálogos' },
+    { path: '/phonograms', icon: Music, label: 'Fonogramas' },
+    { divider: true, label: 'Herramientas' },
+    { path: '/import', icon: Upload, label: 'Importar Excel' },
+    { path: '/integrity', icon: Shield, label: 'Validación' },
+    { path: '/reports', icon: FileText, label: 'Reportes' },
   ];
 
   return (
@@ -47,21 +57,44 @@ const Sidebar = () => {
         </div>
       </div>
 
+      {/* Spotlight Shortcut */}
+      <div className="px-4 py-2">
+        <button
+          onClick={() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }))}
+          className="w-full flex items-center gap-2 px-3 py-2 text-sm text-blue-200/70 bg-white/5 rounded-lg hover:bg-white/10 transition-colors"
+        >
+          <Search className="w-4 h-4" />
+          <span className="flex-1 text-left">Buscar...</span>
+          <div className="flex items-center gap-0.5 text-xs">
+            <kbd className="px-1.5 py-0.5 bg-white/10 rounded">⌘</kbd>
+            <kbd className="px-1.5 py-0.5 bg-white/10 rounded">K</kbd>
+          </div>
+        </button>
+      </div>
+
       {/* Navigation */}
-      <nav className="sidebar-nav flex-1">
-        {navItems.map((item) => (
-          <NavLink
-            key={item.path}
-            to={item.path}
-            className={({ isActive }) =>
-              `sidebar-nav-item ${isActive ? 'active' : ''}`
-            }
-            data-testid={`nav-${item.path.slice(1)}`}
-          >
-            <item.icon className="w-5 h-5" />
-            <span className="text-sm font-medium">{item.label}</span>
-          </NavLink>
-        ))}
+      <nav className="sidebar-nav flex-1 overflow-y-auto">
+        {navItems.map((item, index) => 
+          item.divider ? (
+            <div key={index} className="px-4 py-2 mt-2">
+              <span className="text-xs font-semibold text-blue-300/50 uppercase tracking-wider">
+                {item.label}
+              </span>
+            </div>
+          ) : (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              className={({ isActive }) =>
+                `sidebar-nav-item ${isActive ? 'active' : ''}`
+              }
+              data-testid={`nav-${item.path.slice(1)}`}
+            >
+              <item.icon className="w-5 h-5" />
+              <span className="text-sm font-medium">{item.label}</span>
+            </NavLink>
+          )
+        )}
       </nav>
 
       {/* User Section */}
@@ -84,7 +117,7 @@ const Sidebar = () => {
           data-testid="logout-btn"
         >
           <LogOut className="w-4 h-4" />
-          {t('nav.logout')}
+          Cerrar Sesión
         </button>
       </div>
     </div>
