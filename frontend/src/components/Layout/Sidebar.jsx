@@ -15,7 +15,9 @@ import {
   Upload,
   Shield,
   FileText,
-  Command
+  Bell,
+  BarChart3,
+  FilePenLine
 } from 'lucide-react';
 
 const Sidebar = () => {
@@ -39,7 +41,11 @@ const Sidebar = () => {
     { divider: true, label: 'Herramientas' },
     { path: '/import', icon: Upload, label: 'Importar Excel' },
     { path: '/integrity', icon: Shield, label: 'Validación' },
-    { path: '/reports', icon: FileText, label: 'Reportes' },
+    { path: '/alerts', icon: Bell, label: 'Alertas' },
+    { divider: true, label: 'Reportes' },
+    { path: '/reports', icon: FileText, label: 'Cuatrimestral' },
+    { path: '/smart-reports', icon: BarChart3, label: 'Inteligentes' },
+    { path: '/templates', icon: FilePenLine, label: 'Plantillas PDF' },
   ];
 
   return (
