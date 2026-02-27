@@ -1497,6 +1497,230 @@ async def validate_isrc_fields(current_user: dict = Depends(get_current_user)):
     
     return result
 
+# ==================== REPORT TEMPLATES ====================
+
+@api_router.get("/report-templates")
+async def get_report_templates(current_user: dict = Depends(get_current_user)):
+    templates = await db.report_templates.find({}, {"_id": 0}).to_list(100)
+    return templates
+
+@api_router.get("/report-templates/{template_id}")
+async def get_report_template(template_id: str, current_user: dict = Depends(get_current_user)):
+    template = await db.report_templates.find_one({"id": template_id}, {"_id": 0})
+    if not template:
+        raise HTTPException(status_code=404, detail="Template not found")
+    return template
+
+@api_router.post("/report-templates", status_code=201)
+async def create_report_template(data: ReportTemplateCreate, current_user: dict = Depends(get_current_user)):
+    template_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    doc = {"id": template_id, **data.model_dump(), "created_at": now, "updated_at": now}
+    await db.report_templates.insert_one(doc)
+    del doc["_id"]
+    return doc
+
+@api_router.put("/report-templates/{template_id}")
+async def update_report_template(template_id: str, data: ReportTemplateUpdate, current_user: dict = Depends(get_current_user)):
+    existing = await db.report_templates.find_one({"id": template_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Template not found")
+    update_dict = {k: v for k, v in data.model_dump().items() if v is not None}
+    if update_dict:
+        update_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
+        await db.report_templates.update_one({"id": template_id}, {"$set": update_dict})
+    updated = await db.report_templates.find_one({"id": template_id}, {"_id": 0})
+    return updated
+
+@api_router.delete("/report-templates/{template_id}")
+async def delete_report_template(template_id: str, current_user: dict = Depends(get_current_user)):
+    result = await db.report_templates.delete_one({"id": template_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Template not found")
+    return {"message": "Template deleted"}
+
+# ==================== PDF GENERATION ====================
+
+class ProducePDF(FPDF):
+    def __init__(self, orientation='P', header_title='PRODUCE - Reporte', header_subtitle='Sociedad Panameña de Productores Fonograficos', footer_text='Generado por PRODUCE Panama'):
+        super().__init__(orientation=orientation)
+        self.header_title = header_title
+        self.header_subtitle = header_subtitle
+        self.footer_text = footer_text
+
+    def header(self):
+        self.set_font('Helvetica', 'B', 16)
+        self.set_text_color(20, 40, 80)
+        self.cell(0, 10, self.header_title, new_x="LMARGIN", new_y="NEXT", align='C')
+        self.set_font('Helvetica', '', 10)
+        self.set_text_color(100, 100, 100)
+        self.cell(0, 6, self.header_subtitle, new_x="LMARGIN", new_y="NEXT", align='C')
+        self.ln(8)
+        self.set_draw_color(59, 130, 246)
+        self.set_line_width(0.5)
+        self.line(10, self.get_y(), self.w - 10, self.get_y())
+        self.ln(5)
+
+    def footer(self):
+        self.set_y(-15)
+        self.set_font('Helvetica', 'I', 8)
+        self.set_text_color(128, 128, 128)
+        self.cell(0, 10, f'{self.footer_text} | Pagina {self.page_no()}/{{nb}}', align='C')
+
+@api_router.get("/reports/export-pdf")
+async def export_report_pdf(
+    year: int = Query(...),
+    quarter: int = Query(..., ge=1, le=4),
+    template_id: Optional[str] = None,
+    current_user: dict = Depends(get_current_user)
+):
+    # Get template config
+    header_title = "PRODUCE - Reporte Cuatrimestral"
+    header_subtitle = "Sociedad Panameña de Productores Fonograficos"
+    footer_text = "Generado por PRODUCE Panama"
+    orientation = "P"
+    enabled_sections = {"header", "summary", "partner_table", "rankings", "footer"}
+    section_configs = {}
+
+    if template_id:
+        template = await db.report_templates.find_one({"id": template_id}, {"_id": 0})
+        if template:
+            orientation = template.get("page_orientation", "P")
+            for section in template.get("sections", []):
+                if section.get("enabled"):
+                    enabled_sections.add(section["key"])
+                    section_configs[section["key"]] = section.get("config", {})
+                else:
+                    enabled_sections.discard(section["key"])
+            hdr = section_configs.get("header", {})
+            header_title = hdr.get("title", header_title)
+            header_subtitle = hdr.get("subtitle", header_subtitle)
+            ftr = section_configs.get("footer", {})
+            footer_text = ftr.get("text", footer_text)
+
+    # Get report data
+    reports = await _get_quarterly_data(year, quarter)
+
+    quarter_labels = {1: "Q1 (Ene-Abr)", 2: "Q2 (May-Ago)", 3: "Q3 (Sep-Dic)"}
+
+    pdf = ProducePDF(orientation=orientation, header_title=header_title, header_subtitle=header_subtitle, footer_text=footer_text)
+    pdf.alias_nb_pages()
+    pdf.add_page()
+    pdf.set_auto_page_break(auto=True, margin=20)
+
+    # Period info
+    pdf.set_font('Helvetica', 'B', 12)
+    pdf.set_text_color(20, 40, 80)
+    pdf.cell(0, 8, f'Periodo: {quarter_labels.get(quarter, f"Q{quarter}")} {year}', new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font('Helvetica', '', 9)
+    pdf.set_text_color(100, 100, 100)
+    pdf.cell(0, 5, f'Fecha de generacion: {datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M")}', new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(5)
+
+    # Summary section
+    if "summary" in enabled_sections:
+        total_amount = sum(r["total_amount"] for r in reports)
+        total_phonograms = sum(r["phonograms_count"] for r in reports)
+        pdf.set_font('Helvetica', 'B', 11)
+        pdf.set_fill_color(240, 245, 255)
+        pdf.set_text_color(20, 40, 80)
+        pdf.cell(0, 8, 'Resumen General', new_x="LMARGIN", new_y="NEXT", fill=True)
+        pdf.set_font('Helvetica', '', 10)
+        pdf.set_text_color(50, 50, 50)
+        pdf.cell(0, 7, f'  Socios con fonogramas: {len(reports)}', new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(0, 7, f'  Total fonogramas con ISRC: {total_phonograms}', new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(0, 7, f'  Monto total: ${total_amount:,.2f}', new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(5)
+
+    # Partner table
+    if "partner_table" in enabled_sections and reports:
+        pdf.set_font('Helvetica', 'B', 11)
+        pdf.set_fill_color(240, 245, 255)
+        pdf.set_text_color(20, 40, 80)
+        pdf.cell(0, 8, 'Detalle por Socio', new_x="LMARGIN", new_y="NEXT", fill=True)
+        pdf.ln(2)
+
+        # Table header
+        col_widths = [55, 30, 35, 30, 25, 25] if orientation == "P" else [70, 40, 50, 40, 30, 30]
+        headers = ['Socio', 'RUC', 'Banco', 'Cuenta', 'Temas', 'Monto']
+        pdf.set_font('Helvetica', 'B', 8)
+        pdf.set_fill_color(59, 130, 246)
+        pdf.set_text_color(255, 255, 255)
+        for i, h in enumerate(headers):
+            pdf.cell(col_widths[i], 7, h, border=1, fill=True, align='C')
+        pdf.ln()
+
+        # Table rows
+        pdf.set_font('Helvetica', '', 8)
+        pdf.set_text_color(50, 50, 50)
+        for idx, r in enumerate(reports):
+            fill = idx % 2 == 0
+            if fill:
+                pdf.set_fill_color(248, 250, 252)
+            bank_name = r.get("bank_details", {}).get("bank_name", "-") or "-"
+            account = r.get("bank_details", {}).get("account_number", "-") or "-"
+            row_data = [
+                r["partner_name"][:25],
+                r["ruc"][:15],
+                bank_name[:18],
+                account[:15],
+                str(r["phonograms_count"]),
+                f'${r["total_amount"]:,.2f}'
+            ]
+            for i, val in enumerate(row_data):
+                pdf.cell(col_widths[i], 6, val, border=1, fill=fill, align='C' if i >= 4 else 'L')
+            pdf.ln()
+        pdf.ln(5)
+
+    # Rankings
+    if "rankings" in enabled_sections:
+        top_n = section_configs.get("rankings", {}).get("show_top", 10)
+        sorted_reports = sorted(reports, key=lambda x: x["phonograms_count"], reverse=True)[:top_n]
+        if sorted_reports:
+            pdf.set_font('Helvetica', 'B', 11)
+            pdf.set_fill_color(240, 245, 255)
+            pdf.set_text_color(20, 40, 80)
+            pdf.cell(0, 8, f'Top {top_n} Socios por Fonogramas', new_x="LMARGIN", new_y="NEXT", fill=True)
+            pdf.ln(2)
+            pdf.set_font('Helvetica', '', 9)
+            pdf.set_text_color(50, 50, 50)
+            for i, r in enumerate(sorted_reports):
+                pdf.cell(0, 6, f'  {i+1}. {r["partner_name"]} - {r["phonograms_count"]} fonogramas (${r["total_amount"]:,.2f})', new_x="LMARGIN", new_y="NEXT")
+
+    # Output PDF
+    buffer = io.BytesIO()
+    pdf.output(buffer)
+    buffer.seek(0)
+
+    filename = f"reporte_Q{quarter}_{year}.pdf"
+    return StreamingResponse(
+        buffer,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={filename}"}
+    )
+
+async def _get_quarterly_data(year: int, quarter: int) -> list:
+    partners = await db.partners.find({"status": "active"}, {"_id": 0}).to_list(1000)
+    reports = []
+    for partner in partners:
+        catalog_ids = [c["id"] for c in await db.catalogs.find({"partner_id": partner["id"]}, {"_id": 0, "id": 1}).to_list(100)]
+        if not catalog_ids:
+            continue
+        phonograms = await db.phonograms.find({
+            "catalog_id": {"$in": catalog_ids},
+            "isrc": {"$ne": "", "$exists": True}
+        }, {"_id": 0, "id": 1, "title": 1, "artist_name": 1, "isrc": 1, "royalty_rate": 1}).to_list(10000)
+        if not phonograms:
+            continue
+        total_amount = sum(p.get("royalty_rate", 1.0) for p in phonograms)
+        reports.append({
+            "partner_id": partner["id"], "partner_name": partner["name"], "ruc": partner["ruc"],
+            "bank_details": partner.get("bank_details", {}),
+            "phonograms_count": len(phonograms), "total_amount": total_amount,
+            "phonograms": phonograms[:50]
+        })
+    return sorted(reports, key=lambda x: x["total_amount"], reverse=True)
+
 # ==================== HEALTH ====================
 
 @api_router.get("/health")
