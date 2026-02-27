@@ -14,7 +14,7 @@ import {
 } from '../components/ui/table';
 import { ScrollArea } from '../components/ui/scroll-area';
 import {
-  FileSpreadsheet, Download, DollarSign, Users, Music, Calendar
+  FileSpreadsheet, Download, DollarSign, Users, Music, Calendar, FileText
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -50,6 +50,21 @@ const QuarterlyReport = () => {
 
   const exportReport = async (format) => {
     try {
+      if (format === 'pdf') {
+        const res = await axios.get(
+          `${API_URL}/api/reports/export-pdf?year=${year}&quarter=${quarter}`,
+          { responseType: 'blob' }
+        );
+        const blob = new Blob([res.data], { type: 'application/pdf' });
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `reporte_Q${quarter}_${year}.pdf`;
+        a.click();
+        window.URL.revokeObjectURL(url);
+        toast.success('PDF exportado exitosamente');
+        return;
+      }
       const response = await axios.get(
         `${API_URL}/api/reports/export?year=${year}&quarter=${quarter}&format=${format}`
       );
@@ -139,6 +154,15 @@ const QuarterlyReport = () => {
               >
                 <FileSpreadsheet className="w-4 h-4 mr-2" />
                 Exportar CSV
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => exportReport('pdf')}
+                className="text-red-600"
+                data-testid="export-pdf-btn"
+              >
+                <FileText className="w-4 h-4 mr-2" />
+                Exportar PDF
               </Button>
             </div>
           </CardContent>
