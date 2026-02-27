@@ -159,7 +159,7 @@ class CatalogResponse(CatalogBase):
 
 class PhonogramBase(BaseModel):
     title: str
-    artist_id: str
+    artist_id: str = ""
     artist_name: str = ""
     isrc: str = ""
     catalog_id: str
