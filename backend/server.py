@@ -286,6 +286,37 @@ class MonthlyReport(BaseModel):
     top_partners: List[Dict]
     top_artists: List[Dict]
 
+class ReportTemplateBase(BaseModel):
+    name: str
+    description: str = ""
+    type: str = "quarterly"  # quarterly, monthly, custom
+    sections: List[Dict] = Field(default_factory=lambda: [
+        {"key": "header", "label": "Encabezado", "enabled": True, "config": {"title": "PRODUCE - Reporte", "subtitle": "Sociedad Panameña de Productores Fonográficos"}},
+        {"key": "summary", "label": "Resumen General", "enabled": True, "config": {}},
+        {"key": "partner_table", "label": "Tabla de Socios", "enabled": True, "config": {"columns": ["name", "ruc", "bank", "phonograms", "amount"]}},
+        {"key": "rankings", "label": "Rankings", "enabled": True, "config": {"show_top": 10}},
+        {"key": "footer", "label": "Pie de Página", "enabled": True, "config": {"text": "Generado por PRODUCE Panamá"}}
+    ])
+    page_orientation: str = "P"  # P=portrait, L=landscape
+    include_logo: bool = True
+
+class ReportTemplateCreate(ReportTemplateBase):
+    pass
+
+class ReportTemplateUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    type: Optional[str] = None
+    sections: Optional[List[Dict]] = None
+    page_orientation: Optional[str] = None
+    include_logo: Optional[bool] = None
+
+class ReportTemplateResponse(ReportTemplateBase):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    created_at: str
+    updated_at: str
+
 # ==================== HELPERS ====================
 
 def hash_password(password: str) -> str:
