@@ -7,41 +7,20 @@ import Header from '../components/Layout/Header';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
+import { Card, CardContent } from '../components/ui/card';
 import { Badge } from '../components/ui/badge';
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-  DialogDescription
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription
 } from '../components/ui/dialog';
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow
 } from '../components/ui/table';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue
 } from '../components/ui/select';
 import { Textarea } from '../components/ui/textarea';
 import {
-  Plus,
-  Search,
-  Edit,
-  Trash2,
-  Building2,
-  FolderOpen,
-  Music,
-  CreditCard
+  Plus, Search, Edit, Trash2, Building2, CreditCard, Phone, MapPin, Filter, X
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -51,46 +30,33 @@ const Partners = () => {
   const { t } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
-  
+
   const [partners, setPartners] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [filterStatus, setFilterStatus] = useState('all');
+  const [filterType, setFilterType] = useState('all');
   const [showModal, setShowModal] = useState(false);
   const [editingPartner, setEditingPartner] = useState(null);
   const [deleteConfirm, setDeleteConfirm] = useState(null);
-  
+
   const [formData, setFormData] = useState({
-    name: '',
-    ruc: '',
-    email: '',
-    phone: '',
-    address: '',
-    status: 'active',
-    bank_details: {
-      bank_name: '',
-      account_type: '',
-      account_number: '',
-      swift_code: ''
-    }
+    name: '', ruc: '', email: '', phone: '', address: '',
+    person_type: 'juridica', status: 'active', payment_status: 'active',
+    bank_details: { bank_name: '', account_type: '', account_number: '', swift_code: '' }
   });
 
   useEffect(() => {
     fetchPartners();
-    if (location.state?.action === 'create') {
-      setShowModal(true);
-    }
+    if (location.state?.action === 'create') setShowModal(true);
   }, [location.state]);
 
   const fetchPartners = async () => {
     try {
-      const response = await axios.get(`${API_URL}/api/partners`);
-      setPartners(response.data);
-    } catch (error) {
-      console.error('Failed to fetch partners:', error);
-      toast.error('Error al cargar socios');
-    } finally {
-      setLoading(false);
-    }
+      const res = await axios.get(`${API_URL}/api/partners`);
+      setPartners(res.data);
+    } catch { toast.error('Error al cargar socios'); }
+    finally { setLoading(false); }
   };
 
   const handleSubmit = async (e) => {
@@ -114,18 +80,11 @@ const Partners = () => {
   const handleEdit = (partner) => {
     setEditingPartner(partner);
     setFormData({
-      name: partner.name,
-      ruc: partner.ruc,
-      email: partner.email || '',
-      phone: partner.phone || '',
-      address: partner.address || '',
-      status: partner.status,
-      bank_details: partner.bank_details || {
-        bank_name: '',
-        account_type: '',
-        account_number: '',
-        swift_code: ''
-      }
+      name: partner.name, ruc: partner.ruc, email: partner.email || '',
+      phone: partner.phone || '', address: partner.address || '',
+      person_type: partner.person_type || 'juridica',
+      status: partner.status, payment_status: partner.payment_status || 'active',
+      bank_details: partner.bank_details || { bank_name: '', account_type: '', account_number: '', swift_code: '' }
     });
     setShowModal(true);
   };
@@ -136,34 +95,30 @@ const Partners = () => {
       toast.success('Socio eliminado exitosamente');
       setDeleteConfirm(null);
       fetchPartners();
-    } catch (error) {
-      toast.error('Error al eliminar socio');
-    }
+    } catch { toast.error('Error al eliminar socio'); }
   };
 
   const resetForm = () => {
     setEditingPartner(null);
     setFormData({
-      name: '',
-      ruc: '',
-      email: '',
-      phone: '',
-      address: '',
-      status: 'active',
-      bank_details: {
-        bank_name: '',
-        account_type: '',
-        account_number: '',
-        swift_code: ''
-      }
+      name: '', ruc: '', email: '', phone: '', address: '',
+      person_type: 'juridica', status: 'active', payment_status: 'active',
+      bank_details: { bank_name: '', account_type: '', account_number: '', swift_code: '' }
     });
   };
 
-  const filteredPartners = partners.filter(partner =>
-    partner.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    partner.ruc.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (partner.email && partner.email.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+  const filteredPartners = partners.filter(p => {
+    const matchSearch = !searchQuery ||
+      p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      p.ruc.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (p.email && p.email.toLowerCase().includes(searchQuery.toLowerCase())) ||
+      (p.phone && p.phone.includes(searchQuery));
+    const matchStatus = filterStatus === 'all' || p.status === filterStatus;
+    const matchType = filterType === 'all' || p.person_type === filterType;
+    return matchSearch && matchStatus && matchType;
+  });
+
+  const hasActiveFilters = filterStatus !== 'all' || filterType !== 'all';
 
   if (loading) {
     return (
@@ -182,7 +137,7 @@ const Partners = () => {
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
             <Input
-              placeholder={t('common.search') + '...'}
+              placeholder="Buscar por nombre, RUC, email, teléfono..."
               className="pl-10"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -193,9 +148,37 @@ const Partners = () => {
       </Header>
 
       <div className="p-6" data-testid="partners-page">
-        <div className="flex justify-between items-center mb-6">
-          <p className="text-muted-foreground">
-            {t('common.showing')} {filteredPartners.length} {t('common.of')} {partners.length} {t('common.results')}
+        {/* Filters Row */}
+        <div className="flex flex-wrap items-center gap-3 mb-4">
+          <Filter className="w-4 h-4 text-muted-foreground" />
+          <Select value={filterStatus} onValueChange={setFilterStatus}>
+            <SelectTrigger className="w-[140px]" data-testid="filter-status">
+              <SelectValue placeholder="Estado" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Todos los estados</SelectItem>
+              <SelectItem value="active">Activo</SelectItem>
+              <SelectItem value="inactive">Inactivo</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={filterType} onValueChange={setFilterType}>
+            <SelectTrigger className="w-[160px]" data-testid="filter-person-type">
+              <SelectValue placeholder="Tipo" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Todos los tipos</SelectItem>
+              <SelectItem value="fisica">Persona Física</SelectItem>
+              <SelectItem value="juridica">Persona Jurídica</SelectItem>
+            </SelectContent>
+          </Select>
+          {hasActiveFilters && (
+            <Button variant="ghost" size="sm" onClick={() => { setFilterStatus('all'); setFilterType('all'); }}>
+              <X className="w-3 h-3 mr-1" /> Limpiar
+            </Button>
+          )}
+          <div className="flex-1" />
+          <p className="text-sm text-muted-foreground">
+            {filteredPartners.length} de {partners.length} socios
           </p>
           <Button
             onClick={() => { resetForm(); setShowModal(true); }}
@@ -212,21 +195,49 @@ const Partners = () => {
             <Table className="data-table">
               <TableHeader>
                 <TableRow>
-                  <TableHead>{t('partners.name')}</TableHead>
-                  <TableHead>{t('partners.ruc')}</TableHead>
-                  <TableHead>{t('partners.email')}</TableHead>
-                  <TableHead>{t('partners.catalogs')}</TableHead>
-                  <TableHead>{t('partners.phonograms')}</TableHead>
-                  <TableHead>{t('partners.status')}</TableHead>
-                  <TableHead className="text-right">{t('common.actions')}</TableHead>
+                  <TableHead>Nombre</TableHead>
+                  <TableHead>RUC</TableHead>
+                  <TableHead>Tipo</TableHead>
+                  <TableHead>Teléfono</TableHead>
+                  <TableHead>Email</TableHead>
+                  <TableHead>Banco</TableHead>
+                  <TableHead>Catálogos</TableHead>
+                  <TableHead>Fonogramas</TableHead>
+                  <TableHead>Estado</TableHead>
+                  <TableHead className="text-right">Acciones</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {filteredPartners.map((partner) => (
-                  <TableRow key={partner.id} data-testid={`partner-row-${partner.id}`}>
-                    <TableCell className="font-medium">{partner.name}</TableCell>
-                    <TableCell>{partner.ruc}</TableCell>
-                    <TableCell>{partner.email || '-'}</TableCell>
+                  <TableRow
+                    key={partner.id}
+                    className="cursor-pointer hover:bg-muted/50"
+                    data-testid={`partner-row-${partner.id}`}
+                  >
+                    <TableCell className="font-medium">
+                      <button
+                        className="text-left hover:text-[hsl(217,91%,60%)] transition-colors"
+                        onClick={() => navigate(`/partners/${partner.id}`)}
+                        data-testid={`partner-name-link-${partner.id}`}
+                      >
+                        {partner.name}
+                      </button>
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">{partner.ruc}</TableCell>
+                    <TableCell>
+                      <Badge variant="outline" className="text-[10px]">
+                        {partner.person_type === 'fisica' ? 'Física' : 'Jurídica'}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-sm">{partner.phone || '-'}</TableCell>
+                    <TableCell className="text-sm max-w-[150px] truncate">{partner.email || '-'}</TableCell>
+                    <TableCell className="text-xs">
+                      {partner.bank_details?.bank_name ? (
+                        <span className="text-emerald-600">{partner.bank_details.bank_name}</span>
+                      ) : (
+                        <span className="text-amber-500">Sin datos</span>
+                      )}
+                    </TableCell>
                     <TableCell>
                       <Badge variant="secondary" className="bg-emerald-100 text-emerald-700">
                         {partner.catalogs_count}
@@ -239,26 +250,15 @@ const Partners = () => {
                     </TableCell>
                     <TableCell>
                       <span className={`status-badge ${partner.status === 'active' ? 'status-active' : 'status-inactive'}`}>
-                        {partner.status === 'active' ? t('partners.active') : t('partners.inactive')}
+                        {partner.status === 'active' ? 'Activo' : 'Inactivo'}
                       </span>
                     </TableCell>
                     <TableCell className="text-right">
-                      <div className="flex justify-end gap-2">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleEdit(partner)}
-                          data-testid={`edit-partner-${partner.id}`}
-                        >
+                      <div className="flex justify-end gap-1">
+                        <Button variant="ghost" size="sm" onClick={() => handleEdit(partner)} data-testid={`edit-partner-${partner.id}`}>
                           <Edit className="w-4 h-4" />
                         </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setDeleteConfirm(partner)}
-                          className="text-destructive hover:text-destructive"
-                          data-testid={`delete-partner-${partner.id}`}
-                        >
+                        <Button variant="ghost" size="sm" onClick={() => setDeleteConfirm(partner)} className="text-destructive hover:text-destructive" data-testid={`delete-partner-${partner.id}`}>
                           <Trash2 className="w-4 h-4" />
                         </Button>
                       </div>
@@ -270,16 +270,11 @@ const Partners = () => {
           </Card>
         ) : (
           <div className="empty-state">
-            <div className="empty-state-icon">
-              <Building2 className="w-8 h-8" />
-            </div>
+            <div className="empty-state-icon"><Building2 className="w-8 h-8" /></div>
             <h3 className="text-lg font-semibold mb-2">{t('partners.noPartners')}</h3>
-            <p className="text-muted-foreground text-sm mb-4">
-              Comienza agregando tu primer socio
-            </p>
+            <p className="text-muted-foreground text-sm mb-4">Comienza agregando tu primer socio</p>
             <Button onClick={() => setShowModal(true)}>
-              <Plus className="w-4 h-4 mr-2" />
-              {t('partners.addNew')}
+              <Plus className="w-4 h-4 mr-2" /> {t('partners.addNew')}
             </Button>
           </div>
         )}
@@ -289,116 +284,81 @@ const Partners = () => {
       <Dialog open={showModal} onOpenChange={(open) => { setShowModal(open); if (!open) resetForm(); }}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>
-              {editingPartner ? t('partners.edit') : t('partners.addNew')}
-            </DialogTitle>
+            <DialogTitle>{editingPartner ? t('partners.edit') : t('partners.addNew')}</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSubmit}>
             <div className="space-y-6 py-4">
-              {/* Basic Info */}
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="name">{t('partners.name')} *</Label>
-                  <Input
-                    id="name"
-                    value={formData.name}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                    required
-                    data-testid="partner-name-input"
-                  />
+                  <Label htmlFor="name">Nombre *</Label>
+                  <Input id="name" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} required data-testid="partner-name-input" />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="ruc">{t('partners.ruc')} *</Label>
-                  <Input
-                    id="ruc"
-                    value={formData.ruc}
-                    onChange={(e) => setFormData({ ...formData, ruc: e.target.value })}
-                    required
-                    data-testid="partner-ruc-input"
-                  />
+                  <Label htmlFor="ruc">RUC *</Label>
+                  <Input id="ruc" value={formData.ruc} onChange={(e) => setFormData({ ...formData, ruc: e.target.value })} required data-testid="partner-ruc-input" />
                 </div>
               </div>
-
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="email">{t('partners.email')}</Label>
-                  <Input
-                    id="email"
-                    type="email"
-                    value={formData.email}
-                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                    data-testid="partner-email-input"
-                  />
+                  <Label htmlFor="email">Correo</Label>
+                  <Input id="email" type="email" value={formData.email} onChange={(e) => setFormData({ ...formData, email: e.target.value })} data-testid="partner-email-input" />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="phone">{t('partners.phone')}</Label>
-                  <Input
-                    id="phone"
-                    value={formData.phone}
-                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                    data-testid="partner-phone-input"
-                  />
+                  <Label htmlFor="phone">Teléfono</Label>
+                  <Input id="phone" value={formData.phone} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} data-testid="partner-phone-input" />
                 </div>
               </div>
-
               <div className="space-y-2">
-                <Label htmlFor="address">{t('partners.address')}</Label>
-                <Textarea
-                  id="address"
-                  value={formData.address}
-                  onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                  rows={2}
-                  data-testid="partner-address-input"
-                />
+                <Label htmlFor="address">Dirección</Label>
+                <Textarea id="address" value={formData.address} onChange={(e) => setFormData({ ...formData, address: e.target.value })} rows={2} data-testid="partner-address-input" />
               </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="status">{t('partners.status')}</Label>
-                <Select
-                  value={formData.status}
-                  onValueChange={(value) => setFormData({ ...formData, status: value })}
-                >
-                  <SelectTrigger data-testid="partner-status-select">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="active">{t('partners.active')}</SelectItem>
-                    <SelectItem value="inactive">{t('partners.inactive')}</SelectItem>
-                  </SelectContent>
-                </Select>
+              <div className="grid grid-cols-3 gap-4">
+                <div className="space-y-2">
+                  <Label>Tipo de Persona</Label>
+                  <Select value={formData.person_type} onValueChange={(v) => setFormData({ ...formData, person_type: v })}>
+                    <SelectTrigger data-testid="partner-person-type-select"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="fisica">Persona Física</SelectItem>
+                      <SelectItem value="juridica">Persona Jurídica</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Estado</Label>
+                  <Select value={formData.status} onValueChange={(v) => setFormData({ ...formData, status: v })}>
+                    <SelectTrigger data-testid="partner-status-select"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="active">Activo</SelectItem>
+                      <SelectItem value="inactive">Inactivo</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Estado de Pago</Label>
+                  <Select value={formData.payment_status} onValueChange={(v) => setFormData({ ...formData, payment_status: v })}>
+                    <SelectTrigger data-testid="partner-payment-status-select"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="active">Activo</SelectItem>
+                      <SelectItem value="inactive">Inactivo</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
 
               {/* Bank Details */}
               <div className="border-t pt-4">
                 <h4 className="font-semibold mb-4 flex items-center gap-2">
-                  <CreditCard className="w-4 h-4" />
-                  {t('partners.bankDetails')}
+                  <CreditCard className="w-4 h-4" /> Datos Bancarios
                 </h4>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="bank_name">{t('partners.bankName')}</Label>
-                    <Input
-                      id="bank_name"
-                      value={formData.bank_details.bank_name}
-                      onChange={(e) => setFormData({
-                        ...formData,
-                        bank_details: { ...formData.bank_details, bank_name: e.target.value }
-                      })}
-                      data-testid="partner-bank-name-input"
-                    />
+                    <Label>Banco</Label>
+                    <Input value={formData.bank_details.bank_name} onChange={(e) => setFormData({ ...formData, bank_details: { ...formData.bank_details, bank_name: e.target.value } })} data-testid="partner-bank-name-input" />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="account_type">{t('partners.accountType')}</Label>
-                    <Select
-                      value={formData.bank_details.account_type}
-                      onValueChange={(value) => setFormData({
-                        ...formData,
-                        bank_details: { ...formData.bank_details, account_type: value }
-                      })}
-                    >
-                      <SelectTrigger data-testid="partner-account-type-select">
-                        <SelectValue placeholder={t('common.selectOption')} />
-                      </SelectTrigger>
+                    <Label>Tipo de Cuenta</Label>
+                    <Select value={formData.bank_details.account_type} onValueChange={(v) => setFormData({ ...formData, bank_details: { ...formData.bank_details, account_type: v } })}>
+                      <SelectTrigger data-testid="partner-account-type-select"><SelectValue placeholder="Seleccionar" /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="checking">Corriente</SelectItem>
                         <SelectItem value="savings">Ahorros</SelectItem>
@@ -406,39 +366,20 @@ const Partners = () => {
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="account_number">{t('partners.accountNumber')}</Label>
-                    <Input
-                      id="account_number"
-                      value={formData.bank_details.account_number}
-                      onChange={(e) => setFormData({
-                        ...formData,
-                        bank_details: { ...formData.bank_details, account_number: e.target.value }
-                      })}
-                      data-testid="partner-account-number-input"
-                    />
+                    <Label>Número de Cuenta</Label>
+                    <Input value={formData.bank_details.account_number} onChange={(e) => setFormData({ ...formData, bank_details: { ...formData.bank_details, account_number: e.target.value } })} data-testid="partner-account-number-input" />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="swift_code">{t('partners.swiftCode')}</Label>
-                    <Input
-                      id="swift_code"
-                      value={formData.bank_details.swift_code}
-                      onChange={(e) => setFormData({
-                        ...formData,
-                        bank_details: { ...formData.bank_details, swift_code: e.target.value }
-                      })}
-                      data-testid="partner-swift-input"
-                    />
+                    <Label>Código SWIFT</Label>
+                    <Input value={formData.bank_details.swift_code} onChange={(e) => setFormData({ ...formData, bank_details: { ...formData.bank_details, swift_code: e.target.value } })} data-testid="partner-swift-input" />
                   </div>
                 </div>
               </div>
             </div>
-
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setShowModal(false)}>
-                {t('common.cancel')}
-              </Button>
+              <Button type="button" variant="outline" onClick={() => setShowModal(false)}>Cancelar</Button>
               <Button type="submit" className="bg-[hsl(217,91%,60%)] hover:bg-[hsl(217,91%,50%)]" data-testid="save-partner-btn">
-                {editingPartner ? t('common.update') : t('common.create')}
+                {editingPartner ? 'Actualizar' : 'Crear'}
               </Button>
             </DialogFooter>
           </form>
@@ -449,22 +390,12 @@ const Partners = () => {
       <Dialog open={!!deleteConfirm} onOpenChange={() => setDeleteConfirm(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t('common.confirm')}</DialogTitle>
-            <DialogDescription>
-              {t('partners.deleteConfirm')}
-            </DialogDescription>
+            <DialogTitle>Confirmar</DialogTitle>
+            <DialogDescription>{t('partners.deleteConfirm')}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteConfirm(null)}>
-              {t('common.cancel')}
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={() => handleDelete(deleteConfirm?.id)}
-              data-testid="confirm-delete-btn"
-            >
-              {t('common.delete')}
-            </Button>
+            <Button variant="outline" onClick={() => setDeleteConfirm(null)}>Cancelar</Button>
+            <Button variant="destructive" onClick={() => handleDelete(deleteConfirm?.id)} data-testid="confirm-delete-btn">Eliminar</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

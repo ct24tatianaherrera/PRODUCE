@@ -7,33 +7,21 @@ import Header from '../components/Layout/Header';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
-import { Card, CardContent } from '../components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Badge } from '../components/ui/badge';
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-  DialogDescription
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription
 } from '../components/ui/dialog';
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow
 } from '../components/ui/table';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue
 } from '../components/ui/select';
 import { Textarea } from '../components/ui/textarea';
-import { Plus, Search, Edit, Trash2, FolderOpen, Users } from 'lucide-react';
+import {
+  Plus, Search, Edit, Trash2, FolderOpen, Users, Music, CheckCircle, AlertCircle, AlertTriangle
+} from 'lucide-react';
 import { toast } from 'sonner';
 
 const API_URL = process.env.REACT_APP_BACKEND_URL;
@@ -42,43 +30,37 @@ const Catalogs = () => {
   const { t } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
-  
+
   const [catalogs, setCatalogs] = useState([]);
   const [partners, setPartners] = useState([]);
+  const [conflicts, setConflicts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [editingCatalog, setEditingCatalog] = useState(null);
   const [deleteConfirm, setDeleteConfirm] = useState(null);
-  
+
   const [formData, setFormData] = useState({
-    name: '',
-    partner_id: '',
-    description: '',
-    status: 'active'
+    name: '', partner_id: '', description: '', status: 'active'
   });
 
   useEffect(() => {
     fetchData();
-    if (location.state?.action === 'create') {
-      setShowModal(true);
-    }
+    if (location.state?.action === 'create') setShowModal(true);
   }, [location.state]);
 
   const fetchData = async () => {
     try {
-      const [catalogsRes, partnersRes] = await Promise.all([
+      const [catRes, partRes, confRes] = await Promise.all([
         axios.get(`${API_URL}/api/catalogs`),
-        axios.get(`${API_URL}/api/partners`)
+        axios.get(`${API_URL}/api/partners`),
+        axios.get(`${API_URL}/api/conflicts`)
       ]);
-      setCatalogs(catalogsRes.data);
-      setPartners(partnersRes.data);
-    } catch (error) {
-      console.error('Failed to fetch data:', error);
-      toast.error('Error al cargar datos');
-    } finally {
-      setLoading(false);
-    }
+      setCatalogs(catRes.data);
+      setPartners(partRes.data);
+      setConflicts(confRes.data);
+    } catch { toast.error('Error al cargar datos'); }
+    finally { setLoading(false); }
   };
 
   const handleSubmit = async (e) => {
@@ -101,12 +83,7 @@ const Catalogs = () => {
 
   const handleEdit = (catalog) => {
     setEditingCatalog(catalog);
-    setFormData({
-      name: catalog.name,
-      partner_id: catalog.partner_id,
-      description: catalog.description || '',
-      status: catalog.status
-    });
+    setFormData({ name: catalog.name, partner_id: catalog.partner_id, description: catalog.description || '', status: catalog.status });
     setShowModal(true);
   };
 
@@ -116,25 +93,23 @@ const Catalogs = () => {
       toast.success('Catálogo eliminado exitosamente');
       setDeleteConfirm(null);
       fetchData();
-    } catch (error) {
-      toast.error('Error al eliminar catálogo');
-    }
+    } catch { toast.error('Error al eliminar catálogo'); }
   };
 
   const resetForm = () => {
     setEditingCatalog(null);
-    setFormData({
-      name: '',
-      partner_id: '',
-      description: '',
-      status: 'active'
-    });
+    setFormData({ name: '', partner_id: '', description: '', status: 'active' });
   };
 
-  const filteredCatalogs = catalogs.filter(catalog =>
-    catalog.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    catalog.partner_name.toLowerCase().includes(searchQuery.toLowerCase())
+  const filteredCatalogs = catalogs.filter(c =>
+    c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    c.partner_name.toLowerCase().includes(searchQuery.toLowerCase())
   );
+
+  // Aggregate metrics
+  const totalPhonograms = catalogs.reduce((sum, c) => sum + (c.phonograms_count || 0), 0);
+  const totalWithIsrc = catalogs.reduce((sum, c) => sum + (c.phonograms_with_isrc || 0), 0);
+  const totalWithoutIsrc = catalogs.reduce((sum, c) => sum + (c.phonograms_without_isrc || 0), 0);
 
   if (loading) {
     return (
@@ -153,7 +128,7 @@ const Catalogs = () => {
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
             <Input
-              placeholder={t('common.search') + '...'}
+              placeholder="Buscar catálogo o socio..."
               className="pl-10"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -164,9 +139,98 @@ const Catalogs = () => {
       </Header>
 
       <div className="p-6" data-testid="catalogs-page">
-        <div className="flex justify-between items-center mb-6">
-          <p className="text-muted-foreground">
-            {t('common.showing')} {filteredCatalogs.length} {t('common.of')} {catalogs.length} {t('common.results')}
+        {/* Metrics Bar */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6" data-testid="catalog-metrics">
+          <Card className="border-0 shadow-sm">
+            <CardContent className="p-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-lg bg-emerald-100">
+                  <FolderOpen className="w-5 h-5 text-emerald-600" />
+                </div>
+                <div>
+                  <p className="text-2xl font-bold">{catalogs.length}</p>
+                  <p className="text-xs text-muted-foreground">Total Catálogos</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+          <Card className="border-0 shadow-sm">
+            <CardContent className="p-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-lg bg-violet-100">
+                  <Music className="w-5 h-5 text-violet-600" />
+                </div>
+                <div>
+                  <p className="text-2xl font-bold">{totalPhonograms}</p>
+                  <p className="text-xs text-muted-foreground">Total Temas</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+          <Card className="border-0 shadow-sm">
+            <CardContent className="p-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-lg bg-blue-100">
+                  <CheckCircle className="w-5 h-5 text-blue-600" />
+                </div>
+                <div>
+                  <p className="text-2xl font-bold">{totalWithIsrc}</p>
+                  <p className="text-xs text-muted-foreground">Con ISRC</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+          <Card className={`border-0 shadow-sm ${totalWithoutIsrc > 0 ? 'bg-amber-50' : ''}`}>
+            <CardContent className="p-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-lg bg-amber-100">
+                  <AlertCircle className="w-5 h-5 text-amber-600" />
+                </div>
+                <div>
+                  <p className="text-2xl font-bold">{totalWithoutIsrc}</p>
+                  <p className="text-xs text-muted-foreground">Sin ISRC</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Conflicts Section */}
+        {conflicts.length > 0 && (
+          <Card className="mb-6 border border-red-200 bg-red-50/50 shadow-sm" data-testid="conflicts-section">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base flex items-center gap-2 text-red-700">
+                <AlertTriangle className="w-5 h-5" />
+                Conflictos Detectados ({conflicts.length})
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-2 max-h-[200px] overflow-y-auto">
+                {conflicts.slice(0, 10).map((c, idx) => (
+                  <div key={idx} className="flex items-start gap-2 p-2 bg-white rounded-lg border border-red-100" data-testid={`conflict-item-${idx}`}>
+                    <AlertTriangle className="w-4 h-4 text-red-500 mt-0.5 shrink-0" />
+                    <div className="text-sm">
+                      <p className="font-medium text-red-700">
+                        {c.type === 'isrc_duplicate' ? `ISRC Duplicado: ${c.isrc}` : `Título Duplicado: ${c.title}`}
+                      </p>
+                      <p className="text-muted-foreground text-xs">{c.message}</p>
+                      <div className="flex gap-4 mt-1 text-xs text-muted-foreground">
+                        <span>{c.phonogram1?.partner} / {c.phonogram1?.catalog}</span>
+                        <span>vs</span>
+                        <span>{c.phonogram2?.partner} / {c.phonogram2?.catalog}</span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Table controls */}
+        <div className="flex justify-between items-center mb-4">
+          <p className="text-muted-foreground text-sm">
+            {filteredCatalogs.length} de {catalogs.length} catálogos
           </p>
           <Button
             onClick={() => { resetForm(); setShowModal(true); }}
@@ -183,12 +247,14 @@ const Catalogs = () => {
             <Table className="data-table">
               <TableHeader>
                 <TableRow>
-                  <TableHead>{t('catalogs.name')}</TableHead>
-                  <TableHead>{t('catalogs.partner')}</TableHead>
-                  <TableHead>{t('catalogs.description')}</TableHead>
-                  <TableHead>{t('catalogs.phonograms')}</TableHead>
-                  <TableHead>{t('catalogs.status')}</TableHead>
-                  <TableHead className="text-right">{t('common.actions')}</TableHead>
+                  <TableHead>Nombre</TableHead>
+                  <TableHead>Socio</TableHead>
+                  <TableHead>Temas</TableHead>
+                  <TableHead>Con ISRC</TableHead>
+                  <TableHead>Sin ISRC</TableHead>
+                  <TableHead>Artistas</TableHead>
+                  <TableHead>Estado</TableHead>
+                  <TableHead className="text-right">Acciones</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -206,36 +272,41 @@ const Catalogs = () => {
                         {catalog.partner_name}
                       </div>
                     </TableCell>
-                    <TableCell className="max-w-xs truncate">
-                      {catalog.description || '-'}
-                    </TableCell>
                     <TableCell>
                       <Badge variant="secondary" className="bg-violet-100 text-violet-700">
                         {catalog.phonograms_count}
                       </Badge>
                     </TableCell>
                     <TableCell>
+                      <Badge variant="secondary" className="bg-emerald-100 text-emerald-700">
+                        {catalog.phonograms_with_isrc}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      {catalog.phonograms_without_isrc > 0 ? (
+                        <Badge variant="secondary" className="bg-amber-100 text-amber-700">
+                          {catalog.phonograms_without_isrc}
+                        </Badge>
+                      ) : (
+                        <Badge variant="secondary" className="bg-slate-100 text-slate-500">0</Badge>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <span className="text-sm text-muted-foreground">
+                        {catalog.artists?.length || 0}
+                      </span>
+                    </TableCell>
+                    <TableCell>
                       <span className={`status-badge ${catalog.status === 'active' ? 'status-active' : 'status-inactive'}`}>
-                        {catalog.status === 'active' ? t('partners.active') : t('partners.inactive')}
+                        {catalog.status === 'active' ? 'Activo' : 'Inactivo'}
                       </span>
                     </TableCell>
                     <TableCell className="text-right">
-                      <div className="flex justify-end gap-2">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleEdit(catalog)}
-                          data-testid={`edit-catalog-${catalog.id}`}
-                        >
+                      <div className="flex justify-end gap-1">
+                        <Button variant="ghost" size="sm" onClick={() => handleEdit(catalog)} data-testid={`edit-catalog-${catalog.id}`}>
                           <Edit className="w-4 h-4" />
                         </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setDeleteConfirm(catalog)}
-                          className="text-destructive hover:text-destructive"
-                          data-testid={`delete-catalog-${catalog.id}`}
-                        >
+                        <Button variant="ghost" size="sm" onClick={() => setDeleteConfirm(catalog)} className="text-destructive" data-testid={`delete-catalog-${catalog.id}`}>
                           <Trash2 className="w-4 h-4" />
                         </Button>
                       </div>
@@ -247,16 +318,11 @@ const Catalogs = () => {
           </Card>
         ) : (
           <div className="empty-state">
-            <div className="empty-state-icon">
-              <FolderOpen className="w-8 h-8" />
-            </div>
+            <div className="empty-state-icon"><FolderOpen className="w-8 h-8" /></div>
             <h3 className="text-lg font-semibold mb-2">{t('catalogs.noCatalogs')}</h3>
-            <p className="text-muted-foreground text-sm mb-4">
-              Comienza agregando tu primer catálogo
-            </p>
+            <p className="text-muted-foreground text-sm mb-4">Comienza agregando tu primer catálogo</p>
             <Button onClick={() => setShowModal(true)}>
-              <Plus className="w-4 h-4 mr-2" />
-              {t('catalogs.addNew')}
+              <Plus className="w-4 h-4 mr-2" /> {t('catalogs.addNew')}
             </Button>
           </div>
         )}
@@ -266,82 +332,44 @@ const Catalogs = () => {
       <Dialog open={showModal} onOpenChange={(open) => { setShowModal(open); if (!open) resetForm(); }}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>
-              {editingCatalog ? t('catalogs.edit') : t('catalogs.addNew')}
-            </DialogTitle>
+            <DialogTitle>{editingCatalog ? t('catalogs.edit') : t('catalogs.addNew')}</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSubmit}>
             <div className="space-y-4 py-4">
               <div className="space-y-2">
-                <Label htmlFor="name">{t('catalogs.name')} *</Label>
-                <Input
-                  id="name"
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  required
-                  data-testid="catalog-name-input"
-                />
+                <Label>Nombre *</Label>
+                <Input value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} required data-testid="catalog-name-input" />
               </div>
-
               <div className="space-y-2">
-                <Label htmlFor="partner_id">{t('catalogs.partner')} *</Label>
-                <Select
-                  value={formData.partner_id}
-                  onValueChange={(value) => setFormData({ ...formData, partner_id: value })}
-                  required
-                >
-                  <SelectTrigger data-testid="catalog-partner-select">
-                    <SelectValue placeholder={t('common.selectOption')} />
-                  </SelectTrigger>
+                <Label>Socio *</Label>
+                <Select value={formData.partner_id} onValueChange={(v) => setFormData({ ...formData, partner_id: v })}>
+                  <SelectTrigger data-testid="catalog-partner-select"><SelectValue placeholder="Seleccionar socio" /></SelectTrigger>
                   <SelectContent>
-                    {partners.map((partner) => (
-                      <SelectItem key={partner.id} value={partner.id}>
-                        {partner.name} ({partner.ruc})
-                      </SelectItem>
+                    {partners.map(p => (
+                      <SelectItem key={p.id} value={p.id}>{p.name} ({p.ruc})</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
-
               <div className="space-y-2">
-                <Label htmlFor="description">{t('catalogs.description')}</Label>
-                <Textarea
-                  id="description"
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  rows={3}
-                  data-testid="catalog-description-input"
-                />
+                <Label>Descripción</Label>
+                <Textarea value={formData.description} onChange={(e) => setFormData({ ...formData, description: e.target.value })} rows={3} data-testid="catalog-description-input" />
               </div>
-
               <div className="space-y-2">
-                <Label htmlFor="status">{t('catalogs.status')}</Label>
-                <Select
-                  value={formData.status}
-                  onValueChange={(value) => setFormData({ ...formData, status: value })}
-                >
-                  <SelectTrigger data-testid="catalog-status-select">
-                    <SelectValue />
-                  </SelectTrigger>
+                <Label>Estado</Label>
+                <Select value={formData.status} onValueChange={(v) => setFormData({ ...formData, status: v })}>
+                  <SelectTrigger data-testid="catalog-status-select"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="active">{t('partners.active')}</SelectItem>
-                    <SelectItem value="inactive">{t('partners.inactive')}</SelectItem>
+                    <SelectItem value="active">Activo</SelectItem>
+                    <SelectItem value="inactive">Inactivo</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </div>
-
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setShowModal(false)}>
-                {t('common.cancel')}
-              </Button>
-              <Button 
-                type="submit" 
-                className="bg-[hsl(217,91%,60%)] hover:bg-[hsl(217,91%,50%)]"
-                disabled={!formData.partner_id}
-                data-testid="save-catalog-btn"
-              >
-                {editingCatalog ? t('common.update') : t('common.create')}
+              <Button type="button" variant="outline" onClick={() => setShowModal(false)}>Cancelar</Button>
+              <Button type="submit" className="bg-[hsl(217,91%,60%)] hover:bg-[hsl(217,91%,50%)]" disabled={!formData.partner_id} data-testid="save-catalog-btn">
+                {editingCatalog ? 'Actualizar' : 'Crear'}
               </Button>
             </DialogFooter>
           </form>
@@ -352,22 +380,12 @@ const Catalogs = () => {
       <Dialog open={!!deleteConfirm} onOpenChange={() => setDeleteConfirm(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t('common.confirm')}</DialogTitle>
-            <DialogDescription>
-              {t('catalogs.deleteConfirm')}
-            </DialogDescription>
+            <DialogTitle>Confirmar</DialogTitle>
+            <DialogDescription>{t('catalogs.deleteConfirm')}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteConfirm(null)}>
-              {t('common.cancel')}
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={() => handleDelete(deleteConfirm?.id)}
-              data-testid="confirm-delete-catalog-btn"
-            >
-              {t('common.delete')}
-            </Button>
+            <Button variant="outline" onClick={() => setDeleteConfirm(null)}>Cancelar</Button>
+            <Button variant="destructive" onClick={() => handleDelete(deleteConfirm?.id)} data-testid="confirm-delete-catalog-btn">Eliminar</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
