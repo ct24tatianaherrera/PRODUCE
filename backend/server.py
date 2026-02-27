@@ -18,30 +18,19 @@ import csv
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# JWT Configuration
 JWT_SECRET = os.environ.get('JWT_SECRET', 'produce-panama-secret-key-2024-secure-32bytes')
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRATION_HOURS = 72
 
-# Create the main app
 app = FastAPI(title="PRODUCE Management System API")
-
-# Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
-
-# Security
 security = HTTPBearer()
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
 # ==================== MODELS ====================
@@ -71,7 +60,6 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     user: UserResponse
 
-# Partner (Socio) Models
 class BankDetails(BaseModel):
     bank_name: str = ""
     account_type: str = ""
@@ -84,9 +72,11 @@ class PartnerBase(BaseModel):
     email: str = ""
     phone: str = ""
     address: str = ""
+    person_type: str = "juridica"  # fisica / juridica
     bank_details: BankDetails = Field(default_factory=BankDetails)
     documents: List[str] = Field(default_factory=list)
     status: str = "active"
+    payment_status: str = "active"  # active / inactive
 
 class PartnerCreate(PartnerBase):
     pass
@@ -97,9 +87,11 @@ class PartnerUpdate(BaseModel):
     email: Optional[str] = None
     phone: Optional[str] = None
     address: Optional[str] = None
+    person_type: Optional[str] = None
     bank_details: Optional[BankDetails] = None
     documents: Optional[List[str]] = None
     status: Optional[str] = None
+    payment_status: Optional[str] = None
 
 class PartnerResponse(PartnerBase):
     model_config = ConfigDict(extra="ignore")
@@ -110,7 +102,6 @@ class PartnerResponse(PartnerBase):
     phonograms_count: int = 0
     total_earnings: float = 0.0
 
-# Artist Models
 class ArtistBase(BaseModel):
     name: str
     biography: str = ""
@@ -137,7 +128,6 @@ class ArtistResponse(ArtistBase):
     phonograms_count: int = 0
     partners: List[Dict] = Field(default_factory=list)
 
-# Catalog Models
 class CatalogBase(BaseModel):
     name: str
     partner_id: str
@@ -160,9 +150,11 @@ class CatalogResponse(CatalogBase):
     updated_at: str
     partner_name: str = ""
     phonograms_count: int = 0
+    phonograms_with_isrc: int = 0
+    phonograms_without_isrc: int = 0
     artists: List[str] = Field(default_factory=list)
+    conflicts: List[Dict] = Field(default_factory=list)
 
-# Phonogram (Fonograma) Models
 class PhonogramBase(BaseModel):
     title: str
     artist_id: str
@@ -174,6 +166,8 @@ class PhonogramBase(BaseModel):
     genre: str = ""
     status: str = "active"
     royalty_rate: float = 1.0
+    declared_in_produce: bool = False
+    declaration_date: Optional[str] = None
 
 class PhonogramCreate(PhonogramBase):
     pass
@@ -189,6 +183,8 @@ class PhonogramUpdate(BaseModel):
     genre: Optional[str] = None
     status: Optional[str] = None
     royalty_rate: Optional[float] = None
+    declared_in_produce: Optional[bool] = None
+    declaration_date: Optional[str] = None
 
 class PhonogramResponse(PhonogramBase):
     model_config = ConfigDict(extra="ignore")
@@ -200,7 +196,33 @@ class PhonogramResponse(PhonogramBase):
     partner_id: str = ""
     has_valid_isrc: bool = True
 
-# Import Models
+class ISRCValidation(BaseModel):
+    is_duplicate: bool
+    existing_record: Optional[Dict] = None
+    message: str
+
+class ConflictRecord(BaseModel):
+    phonogram_id: str
+    title: str
+    artist_name: str
+    isrc: str
+    catalog_name: str
+    partner_name: str
+    conflict_type: str
+    conflict_with: Dict
+    created_at: str
+
+class Notification(BaseModel):
+    id: str
+    type: str  # isrc_duplicate, missing_info, declaration_ready, monthly_reminder
+    title: str
+    message: str
+    entity_type: str
+    entity_id: str
+    severity: str  # info, warning, error
+    read: bool = False
+    created_at: str
+
 class ImportResult(BaseModel):
     success: bool
     partners_created: int = 0
@@ -214,26 +236,26 @@ class ImportResult(BaseModel):
     errors: List[str] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list)
 
-# Dashboard Models
 class DashboardMetrics(BaseModel):
     total_partners: int
     total_artists: int
     total_catalogs: int
     total_phonograms: int
     phonograms_without_isrc: int
+    phonograms_with_isrc: int
     partners_without_bank: int
     artists_without_phonograms: int
+    declared_in_produce: int
+    pending_declaration: int
 
-# Integrity Validation
 class IntegrityIssue(BaseModel):
     entity_type: str
     entity_id: str
     entity_name: str
     issue_type: str
-    severity: str  # red, yellow, green
+    severity: str
     message: str
 
-# Search Models
 class SearchResult(BaseModel):
     type: str
     id: str
@@ -241,7 +263,6 @@ class SearchResult(BaseModel):
     subtitle: str
     extra_info: dict = {}
 
-# Report Models
 class QuarterlyReport(BaseModel):
     year: int
     quarter: int
@@ -253,7 +274,17 @@ class QuarterlyReport(BaseModel):
     total_amount: float
     phonograms: List[Dict] = Field(default_factory=list)
 
-# ==================== HELPER FUNCTIONS ====================
+class MonthlyReport(BaseModel):
+    month: int
+    year: int
+    new_phonograms: int
+    new_partners: int
+    new_declarations: int
+    phonograms_without_isrc: int
+    top_partners: List[Dict]
+    top_artists: List[Dict]
+
+# ==================== HELPERS ====================
 
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
@@ -263,8 +294,7 @@ def verify_password(password: str, hashed: str) -> bool:
 
 def create_token(user_id: str, email: str) -> str:
     payload = {
-        "sub": user_id,
-        "email": email,
+        "sub": user_id, "email": email,
         "exp": datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRATION_HOURS),
         "iat": datetime.now(timezone.utc)
     }
@@ -288,10 +318,9 @@ def serialize_doc(doc: dict) -> dict:
     return doc
 
 def normalize_name(name: str) -> str:
-    """Normalize name for comparison"""
     return name.strip().lower().replace("  ", " ")
 
-# ==================== AUTH ENDPOINTS ====================
+# ==================== AUTH ====================
 
 @api_router.post("/auth/register", response_model=TokenResponse)
 async def register(user_data: UserCreate):
@@ -302,25 +331,15 @@ async def register(user_data: UserCreate):
     user_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
     
-    user_doc = {
-        "id": user_id,
-        "email": user_data.email,
-        "name": user_data.name,
-        "role": user_data.role,
-        "password_hash": hash_password(user_data.password),
-        "created_at": now,
-        "updated_at": now
-    }
-    
-    await db.users.insert_one(user_doc)
-    token = create_token(user_id, user_data.email)
+    await db.users.insert_one({
+        "id": user_id, "email": user_data.email, "name": user_data.name,
+        "role": user_data.role, "password_hash": hash_password(user_data.password),
+        "created_at": now, "updated_at": now
+    })
     
     return TokenResponse(
-        access_token=token,
-        user=UserResponse(
-            id=user_id, email=user_data.email, name=user_data.name,
-            role=user_data.role, created_at=now
-        )
+        access_token=create_token(user_id, user_data.email),
+        user=UserResponse(id=user_id, email=user_data.email, name=user_data.name, role=user_data.role, created_at=now)
     )
 
 @api_router.post("/auth/login", response_model=TokenResponse)
@@ -329,25 +348,212 @@ async def login(credentials: UserLogin):
     if not user or not verify_password(credentials.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid credentials")
     
-    token = create_token(user["id"], user["email"])
-    
     return TokenResponse(
-        access_token=token,
-        user=UserResponse(
-            id=user["id"], email=user["email"], name=user["name"],
-            role=user["role"], created_at=user["created_at"]
-        )
+        access_token=create_token(user["id"], user["email"]),
+        user=UserResponse(id=user["id"], email=user["email"], name=user["name"], role=user["role"], created_at=user["created_at"])
     )
 
 @api_router.get("/auth/me", response_model=UserResponse)
 async def get_me(current_user: dict = Depends(get_current_user)):
-    return UserResponse(
-        id=current_user["id"], email=current_user["email"],
-        name=current_user["name"], role=current_user["role"],
-        created_at=current_user["created_at"]
-    )
+    return UserResponse(**{k: current_user[k] for k in ["id", "email", "name", "role", "created_at"]})
 
-# ==================== DASHBOARD ENDPOINTS ====================
+# ==================== ISRC VALIDATION ====================
+
+@api_router.get("/isrc/validate/{isrc}", response_model=ISRCValidation)
+async def validate_isrc(isrc: str, exclude_id: Optional[str] = None, current_user: dict = Depends(get_current_user)):
+    """Validate if ISRC code already exists"""
+    query = {"isrc": isrc.upper().strip()}
+    if exclude_id:
+        query["id"] = {"$ne": exclude_id}
+    
+    existing = await db.phonograms.find_one(query, {"_id": 0})
+    
+    if existing:
+        catalog = await db.catalogs.find_one({"id": existing["catalog_id"]}, {"_id": 0, "name": 1, "partner_id": 1})
+        partner_name = ""
+        if catalog:
+            partner = await db.partners.find_one({"id": catalog["partner_id"]}, {"_id": 0, "name": 1})
+            partner_name = partner["name"] if partner else ""
+        
+        return ISRCValidation(
+            is_duplicate=True,
+            existing_record={
+                "id": existing["id"],
+                "title": existing["title"],
+                "artist_name": existing.get("artist_name", ""),
+                "catalog_name": catalog["name"] if catalog else "",
+                "partner_name": partner_name,
+                "created_at": existing["created_at"],
+                "isrc": existing["isrc"]
+            },
+            message=f"El código ISRC {isrc} ya se encuentra registrado en el tema '{existing['title']}'"
+        )
+    
+    return ISRCValidation(is_duplicate=False, message="ISRC disponible")
+
+# ==================== CONFLICTS ====================
+
+@api_router.get("/conflicts")
+async def get_conflicts(current_user: dict = Depends(get_current_user)):
+    """Get all ISRC and title conflicts"""
+    conflicts = []
+    
+    # Find duplicate ISRCs
+    pipeline = [
+        {"$match": {"isrc": {"$ne": "", "$exists": True}}},
+        {"$group": {"_id": "$isrc", "count": {"$sum": 1}, "phonograms": {"$push": {
+            "id": "$id", "title": "$title", "artist_name": "$artist_name",
+            "catalog_id": "$catalog_id", "created_at": "$created_at"
+        }}}},
+        {"$match": {"count": {"$gt": 1}}}
+    ]
+    
+    isrc_duplicates = await db.phonograms.aggregate(pipeline).to_list(100)
+    
+    for dup in isrc_duplicates:
+        phonograms = dup["phonograms"]
+        for i, p1 in enumerate(phonograms):
+            for p2 in phonograms[i+1:]:
+                cat1 = await db.catalogs.find_one({"id": p1["catalog_id"]}, {"_id": 0, "name": 1, "partner_id": 1})
+                cat2 = await db.catalogs.find_one({"id": p2["catalog_id"]}, {"_id": 0, "name": 1, "partner_id": 1})
+                partner1 = await db.partners.find_one({"id": cat1["partner_id"]}, {"_id": 0, "name": 1}) if cat1 else None
+                partner2 = await db.partners.find_one({"id": cat2["partner_id"]}, {"_id": 0, "name": 1}) if cat2 else None
+                
+                conflicts.append({
+                    "type": "isrc_duplicate",
+                    "isrc": dup["_id"],
+                    "phonogram1": {
+                        "id": p1["id"], "title": p1["title"], "artist": p1.get("artist_name", ""),
+                        "catalog": cat1["name"] if cat1 else "", "partner": partner1["name"] if partner1 else "",
+                        "date": p1["created_at"]
+                    },
+                    "phonogram2": {
+                        "id": p2["id"], "title": p2["title"], "artist": p2.get("artist_name", ""),
+                        "catalog": cat2["name"] if cat2 else "", "partner": partner2["name"] if partner2 else "",
+                        "date": p2["created_at"]
+                    },
+                    "message": f"CONFLICTO: {partner1['name'] if partner1 else 'N/A'} tiene conflicto con {partner2['name'] if partner2 else 'N/A'} en {dup['_id']}"
+                })
+    
+    # Find duplicate titles with same artist
+    title_pipeline = [
+        {"$group": {"_id": {"title": {"$toLower": "$title"}, "artist": {"$toLower": "$artist_name"}},
+                   "count": {"$sum": 1}, "phonograms": {"$push": {
+            "id": "$id", "title": "$title", "artist_name": "$artist_name", "isrc": "$isrc",
+            "catalog_id": "$catalog_id", "created_at": "$created_at"
+        }}}},
+        {"$match": {"count": {"$gt": 1}}}
+    ]
+    
+    title_duplicates = await db.phonograms.aggregate(title_pipeline).to_list(100)
+    
+    for dup in title_duplicates:
+        phonograms = dup["phonograms"]
+        for i, p1 in enumerate(phonograms):
+            for p2 in phonograms[i+1:]:
+                if p1.get("isrc") != p2.get("isrc"):  # Different ISRC = potential conflict
+                    cat1 = await db.catalogs.find_one({"id": p1["catalog_id"]}, {"_id": 0, "name": 1, "partner_id": 1})
+                    cat2 = await db.catalogs.find_one({"id": p2["catalog_id"]}, {"_id": 0, "name": 1, "partner_id": 1})
+                    partner1 = await db.partners.find_one({"id": cat1["partner_id"]}, {"_id": 0, "name": 1}) if cat1 else None
+                    partner2 = await db.partners.find_one({"id": cat2["partner_id"]}, {"_id": 0, "name": 1}) if cat2 else None
+                    
+                    if cat1 and cat2 and cat1["partner_id"] != cat2["partner_id"]:
+                        conflicts.append({
+                            "type": "title_duplicate",
+                            "title": p1["title"],
+                            "artist": p1.get("artist_name", ""),
+                            "phonogram1": {
+                                "id": p1["id"], "title": p1["title"], "isrc": p1.get("isrc", ""),
+                                "catalog": cat1["name"] if cat1 else "", "partner": partner1["name"] if partner1 else "",
+                                "date": p1["created_at"]
+                            },
+                            "phonogram2": {
+                                "id": p2["id"], "title": p2["title"], "isrc": p2.get("isrc", ""),
+                                "catalog": cat2["name"] if cat2 else "", "partner": partner2["name"] if partner2 else "",
+                                "date": p2["created_at"]
+                            },
+                            "message": f"CONFLICTO: Mismo tema '{p1['title']}' con diferentes ISRC entre {partner1['name'] if partner1 else 'N/A'} y {partner2['name'] if partner2 else 'N/A'}"
+                        })
+    
+    return conflicts
+
+# ==================== NOTIFICATIONS ====================
+
+@api_router.get("/notifications")
+async def get_notifications(current_user: dict = Depends(get_current_user)):
+    """Get system notifications and alerts"""
+    notifications = []
+    now = datetime.now(timezone.utc)
+    
+    # Phonograms without ISRC
+    missing_isrc = await db.phonograms.find({
+        "$or": [{"isrc": ""}, {"isrc": None}, {"isrc": {"$exists": False}}]
+    }, {"_id": 0, "id": 1, "title": 1, "artist_name": 1}).to_list(50)
+    
+    for p in missing_isrc:
+        notifications.append({
+            "id": f"missing_isrc_{p['id']}",
+            "type": "missing_info",
+            "title": "ISRC Faltante",
+            "message": f"El tema '{p['title']}' de {p.get('artist_name', 'N/A')} no tiene código ISRC",
+            "entity_type": "phonogram",
+            "entity_id": p["id"],
+            "severity": "warning",
+            "created_at": now.isoformat()
+        })
+    
+    # Partners without bank details
+    missing_bank = await db.partners.find({
+        "status": "active",
+        "$or": [{"bank_details.account_number": ""}, {"bank_details.account_number": {"$exists": False}}]
+    }, {"_id": 0, "id": 1, "name": 1}).to_list(50)
+    
+    for p in missing_bank:
+        notifications.append({
+            "id": f"missing_bank_{p['id']}",
+            "type": "missing_info",
+            "title": "Datos Bancarios Faltantes",
+            "message": f"El socio '{p['name']}' no tiene datos bancarios registrados",
+            "entity_type": "partner",
+            "entity_id": p["id"],
+            "severity": "error",
+            "created_at": now.isoformat()
+        })
+    
+    # Phonograms ready for declaration (have ISRC but not declared)
+    ready_declaration = await db.phonograms.find({
+        "isrc": {"$ne": "", "$exists": True},
+        "declared_in_produce": {"$ne": True}
+    }, {"_id": 0, "id": 1, "title": 1, "artist_name": 1}).to_list(50)
+    
+    for p in ready_declaration:
+        notifications.append({
+            "id": f"ready_declare_{p['id']}",
+            "type": "declaration_ready",
+            "title": "Listo para Declarar",
+            "message": f"El tema '{p['title']}' está listo para declarar en PRODUCE",
+            "entity_type": "phonogram",
+            "entity_id": p["id"],
+            "severity": "info",
+            "created_at": now.isoformat()
+        })
+    
+    # Monthly reminder (if we're at the end of month)
+    if now.day >= 25:
+        notifications.insert(0, {
+            "id": f"monthly_reminder_{now.year}_{now.month}",
+            "type": "monthly_reminder",
+            "title": "Recordatorio de Declaración",
+            "message": f"Recuerde realizar la declaración mensual en PRODUCE antes del fin de mes",
+            "entity_type": "system",
+            "entity_id": "",
+            "severity": "warning",
+            "created_at": now.isoformat()
+        })
+    
+    return notifications
+
+# ==================== DASHBOARD ====================
 
 @api_router.get("/dashboard/metrics", response_model=DashboardMetrics)
 async def get_dashboard_metrics(current_user: dict = Depends(get_current_user)):
@@ -357,113 +563,150 @@ async def get_dashboard_metrics(current_user: dict = Depends(get_current_user)):
     total_phonograms = await db.phonograms.count_documents({"status": "active"})
     
     phonograms_without_isrc = await db.phonograms.count_documents({
-        "status": "active",
-        "$or": [{"isrc": ""}, {"isrc": None}, {"isrc": {"$exists": False}}]
+        "status": "active", "$or": [{"isrc": ""}, {"isrc": None}, {"isrc": {"$exists": False}}]
     })
+    phonograms_with_isrc = total_phonograms - phonograms_without_isrc
     
     partners_without_bank = await db.partners.count_documents({
         "status": "active",
-        "$or": [
-            {"bank_details.account_number": ""},
-            {"bank_details.account_number": {"$exists": False}}
-        ]
+        "$or": [{"bank_details.account_number": ""}, {"bank_details.account_number": {"$exists": False}}]
     })
     
-    # Artists without phonograms
     all_artist_ids = await db.phonograms.distinct("artist_id")
-    artists_without_phonograms = await db.artists.count_documents({
-        "status": "active",
-        "id": {"$nin": all_artist_ids}
-    })
+    artists_without_phonograms = await db.artists.count_documents({"status": "active", "id": {"$nin": all_artist_ids}})
+    
+    declared_in_produce = await db.phonograms.count_documents({"declared_in_produce": True})
+    pending_declaration = phonograms_with_isrc - declared_in_produce
     
     return DashboardMetrics(
-        total_partners=total_partners,
-        total_artists=total_artists,
-        total_catalogs=total_catalogs,
-        total_phonograms=total_phonograms,
-        phonograms_without_isrc=phonograms_without_isrc,
-        partners_without_bank=partners_without_bank,
-        artists_without_phonograms=artists_without_phonograms
+        total_partners=total_partners, total_artists=total_artists,
+        total_catalogs=total_catalogs, total_phonograms=total_phonograms,
+        phonograms_without_isrc=phonograms_without_isrc, phonograms_with_isrc=phonograms_with_isrc,
+        partners_without_bank=partners_without_bank, artists_without_phonograms=artists_without_phonograms,
+        declared_in_produce=declared_in_produce, pending_declaration=pending_declaration if pending_declaration > 0 else 0
     )
 
-# ==================== INTEGRITY VALIDATION ====================
+# ==================== MONTHLY REPORTS ====================
+
+@api_router.get("/reports/monthly", response_model=MonthlyReport)
+async def get_monthly_report(
+    month: int = Query(..., ge=1, le=12),
+    year: int = Query(...),
+    current_user: dict = Depends(get_current_user)
+):
+    """Generate monthly report with rankings"""
+    start_date = datetime(year, month, 1, tzinfo=timezone.utc)
+    if month == 12:
+        end_date = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+    else:
+        end_date = datetime(year, month + 1, 1, tzinfo=timezone.utc)
+    
+    start_str = start_date.isoformat()
+    end_str = end_date.isoformat()
+    
+    # New phonograms this month
+    new_phonograms = await db.phonograms.count_documents({
+        "created_at": {"$gte": start_str, "$lt": end_str}
+    })
+    
+    # New partners this month
+    new_partners = await db.partners.count_documents({
+        "created_at": {"$gte": start_str, "$lt": end_str}
+    })
+    
+    # New declarations this month
+    new_declarations = await db.phonograms.count_documents({
+        "declaration_date": {"$gte": start_str, "$lt": end_str}
+    })
+    
+    # Phonograms without ISRC
+    phonograms_without_isrc = await db.phonograms.count_documents({
+        "$or": [{"isrc": ""}, {"isrc": None}]
+    })
+    
+    # Top partners by phonograms
+    partner_pipeline = [
+        {"$lookup": {"from": "catalogs", "localField": "catalog_id", "foreignField": "id", "as": "catalog"}},
+        {"$unwind": "$catalog"},
+        {"$group": {"_id": "$catalog.partner_id", "count": {"$sum": 1}}},
+        {"$sort": {"count": -1}},
+        {"$limit": 10}
+    ]
+    top_partner_ids = await db.phonograms.aggregate(partner_pipeline).to_list(10)
+    
+    top_partners = []
+    for p in top_partner_ids:
+        partner = await db.partners.find_one({"id": p["_id"]}, {"_id": 0, "id": 1, "name": 1})
+        if partner:
+            top_partners.append({"id": partner["id"], "name": partner["name"], "phonograms_count": p["count"]})
+    
+    # Top artists by phonograms
+    artist_pipeline = [
+        {"$group": {"_id": "$artist_id", "count": {"$sum": 1}}},
+        {"$sort": {"count": -1}},
+        {"$limit": 10}
+    ]
+    top_artist_ids = await db.phonograms.aggregate(artist_pipeline).to_list(10)
+    
+    top_artists = []
+    for a in top_artist_ids:
+        if a["_id"]:
+            artist = await db.artists.find_one({"id": a["_id"]}, {"_id": 0, "id": 1, "name": 1})
+            if artist:
+                top_artists.append({"id": artist["id"], "name": artist["name"], "phonograms_count": a["count"]})
+    
+    return MonthlyReport(
+        month=month, year=year,
+        new_phonograms=new_phonograms, new_partners=new_partners,
+        new_declarations=new_declarations, phonograms_without_isrc=phonograms_without_isrc,
+        top_partners=top_partners, top_artists=top_artists
+    )
+
+# ==================== INTEGRITY ====================
 
 @api_router.get("/integrity/check", response_model=List[IntegrityIssue])
 async def check_integrity(current_user: dict = Depends(get_current_user)):
     issues = []
     
-    # Check partners without bank details
     partners_no_bank = await db.partners.find({
         "status": "active",
-        "$or": [
-            {"bank_details.account_number": ""},
-            {"bank_details.account_number": {"$exists": False}}
-        ]
+        "$or": [{"bank_details.account_number": ""}, {"bank_details.account_number": {"$exists": False}}]
     }, {"_id": 0, "id": 1, "name": 1}).to_list(100)
     
     for p in partners_no_bank:
         issues.append(IntegrityIssue(
-            entity_type="partner",
-            entity_id=p["id"],
-            entity_name=p["name"],
-            issue_type="missing_bank",
-            severity="red",
+            entity_type="partner", entity_id=p["id"], entity_name=p["name"],
+            issue_type="missing_bank", severity="red",
             message="Socio sin datos bancarios"
         ))
     
-    # Check phonograms without ISRC
     phonograms_no_isrc = await db.phonograms.find({
-        "status": "active",
-        "$or": [{"isrc": ""}, {"isrc": None}]
+        "status": "active", "$or": [{"isrc": ""}, {"isrc": None}]
     }, {"_id": 0, "id": 1, "title": 1, "artist_name": 1}).to_list(100)
     
     for p in phonograms_no_isrc:
         issues.append(IntegrityIssue(
-            entity_type="phonogram",
-            entity_id=p["id"],
+            entity_type="phonogram", entity_id=p["id"],
             entity_name=f"{p['title']} - {p.get('artist_name', 'Unknown')}",
-            issue_type="missing_isrc",
-            severity="yellow",
+            issue_type="missing_isrc", severity="yellow",
             message="Fonograma sin código ISRC"
         ))
     
-    # Check artists without phonograms
     all_artist_ids = await db.phonograms.distinct("artist_id")
     artists_no_songs = await db.artists.find({
-        "status": "active",
-        "id": {"$nin": all_artist_ids}
+        "status": "active", "id": {"$nin": all_artist_ids}
     }, {"_id": 0, "id": 1, "name": 1}).to_list(100)
     
     for a in artists_no_songs:
         issues.append(IntegrityIssue(
-            entity_type="artist",
-            entity_id=a["id"],
-            entity_name=a["name"],
-            issue_type="no_phonograms",
-            severity="yellow",
+            entity_type="artist", entity_id=a["id"], entity_name=a["name"],
+            issue_type="no_phonograms", severity="yellow",
             message="Artista sin fonogramas registrados"
-        ))
-    
-    # Check catalogs without phonograms
-    all_catalog_ids = await db.phonograms.distinct("catalog_id")
-    catalogs_empty = await db.catalogs.find({
-        "status": "active",
-        "id": {"$nin": all_catalog_ids}
-    }, {"_id": 0, "id": 1, "name": 1}).to_list(100)
-    
-    for c in catalogs_empty:
-        issues.append(IntegrityIssue(
-            entity_type="catalog",
-            entity_id=c["id"],
-            entity_name=c["name"],
-            issue_type="empty_catalog",
-            severity="yellow",
-            message="Catálogo sin fonogramas"
         ))
     
     return issues
 
-# ==================== SEARCH ENDPOINTS ====================
+# ==================== SEARCH ====================
 
 @api_router.get("/search", response_model=List[SearchResult])
 async def universal_search(
@@ -474,39 +717,31 @@ async def universal_search(
     results = []
     search_regex = {"$regex": q, "$options": "i"}
     
-    # Search Partners
     if not type or type == "partner":
         partners = await db.partners.find({
-            "$or": [{"name": search_regex}, {"ruc": search_regex}, {"email": search_regex}]
+            "$or": [{"name": search_regex}, {"ruc": search_regex}, {"email": search_regex}, {"phone": search_regex}]
         }, {"_id": 0}).limit(10).to_list(10)
-        
         for p in partners:
             results.append(SearchResult(
                 type="partner", id=p["id"], title=p["name"],
-                subtitle=f"RUC: {p['ruc']}",
-                extra_info={"email": p.get("email", ""), "status": p.get("status", "")}
+                subtitle=f"RUC: {p['ruc']} | {p.get('person_type', 'juridica').capitalize()}",
+                extra_info={"email": p.get("email", ""), "status": p.get("status", ""), "person_type": p.get("person_type", "")}
             ))
     
-    # Search Artists
     if not type or type == "artist":
         artists = await db.artists.find({
             "$or": [{"name": search_regex}, {"country": search_regex}]
         }, {"_id": 0}).limit(10).to_list(10)
-        
         for a in artists:
-            phonogram_count = await db.phonograms.count_documents({"artist_id": a["id"]})
+            count = await db.phonograms.count_documents({"artist_id": a["id"]})
             results.append(SearchResult(
                 type="artist", id=a["id"], title=a["name"],
-                subtitle=f"{phonogram_count} fonogramas",
-                extra_info={"country": a.get("country", ""), "genres": a.get("genres", [])}
+                subtitle=f"{count} fonogramas",
+                extra_info={"country": a.get("country", "")}
             ))
     
-    # Search Catalogs
     if not type or type == "catalog":
-        catalogs = await db.catalogs.find({
-            "$or": [{"name": search_regex}, {"description": search_regex}]
-        }, {"_id": 0}).limit(10).to_list(10)
-        
+        catalogs = await db.catalogs.find({"$or": [{"name": search_regex}]}, {"_id": 0}).limit(10).to_list(10)
         for c in catalogs:
             partner = await db.partners.find_one({"id": c["partner_id"]}, {"_id": 0, "name": 1})
             results.append(SearchResult(
@@ -515,12 +750,10 @@ async def universal_search(
                 extra_info={"partner_id": c["partner_id"]}
             ))
     
-    # Search Phonograms
     if not type or type == "phonogram":
         phonograms = await db.phonograms.find({
             "$or": [{"title": search_regex}, {"artist_name": search_regex}, {"isrc": search_regex}]
         }, {"_id": 0}).limit(10).to_list(10)
-        
         for p in phonograms:
             results.append(SearchResult(
                 type="phonogram", id=p["id"], title=p["title"],
@@ -530,381 +763,27 @@ async def universal_search(
     
     return results
 
-# ==================== IMPORT ENDPOINTS ====================
-
-@api_router.post("/import/excel", response_model=ImportResult)
-async def import_excel(
-    file: UploadFile = File(...),
-    current_user: dict = Depends(get_current_user)
-):
-    """Import data from Excel/CSV file"""
-    result = ImportResult(success=True)
-    
-    try:
-        content = await file.read()
-        
-        # Detect file type and parse
-        if file.filename.endswith('.csv'):
-            # Parse CSV
-            text_content = content.decode('utf-8')
-            reader = csv.DictReader(io.StringIO(text_content))
-            rows = list(reader)
-        elif file.filename.endswith(('.xlsx', '.xls')):
-            # Parse Excel
-            import openpyxl
-            wb = openpyxl.load_workbook(io.BytesIO(content))
-            ws = wb.active
-            headers = [cell.value for cell in ws[1]]
-            rows = []
-            for row in ws.iter_rows(min_row=2, values_only=True):
-                row_dict = dict(zip(headers, row))
-                rows.append(row_dict)
-        else:
-            raise HTTPException(status_code=400, detail="Unsupported file format. Use .csv or .xlsx")
-        
-        # Normalize headers (case-insensitive mapping)
-        header_mapping = {
-            'socio': 'partner_name', 'partner': 'partner_name', 'empresa': 'partner_name',
-            'ruc': 'ruc',
-            'catalogo': 'catalog_name', 'catalog': 'catalog_name', 'catálogo': 'catalog_name',
-            'artista': 'artist_name', 'artist': 'artist_name',
-            'titulo': 'title', 'title': 'title', 'título': 'title', 'cancion': 'title', 'tema': 'title',
-            'isrc': 'isrc',
-            'genero': 'genre', 'genre': 'genre', 'género': 'genre',
-            'duracion': 'duration', 'duration': 'duration', 'duración': 'duration'
-        }
-        
-        now = datetime.now(timezone.utc).isoformat()
-        
-        # Cache for created/found entities
-        partners_cache = {}
-        artists_cache = {}
-        catalogs_cache = {}
-        
-        for row_num, row in enumerate(rows, start=2):
-            try:
-                # Normalize row keys
-                normalized_row = {}
-                for key, value in row.items():
-                    if key is None:
-                        continue
-                    norm_key = header_mapping.get(key.lower().strip(), key.lower().strip())
-                    normalized_row[norm_key] = str(value).strip() if value else ""
-                
-                # Skip empty rows
-                if not any(normalized_row.values()):
-                    continue
-                
-                partner_name = normalized_row.get('partner_name', '').strip()
-                catalog_name = normalized_row.get('catalog_name', '').strip()
-                artist_name = normalized_row.get('artist_name', '').strip()
-                title = normalized_row.get('title', '').strip()
-                isrc = normalized_row.get('isrc', '').strip().upper()
-                ruc = normalized_row.get('ruc', '').strip()
-                genre = normalized_row.get('genre', '').strip()
-                duration = normalized_row.get('duration', '').strip()
-                
-                # Create or get Partner
-                partner_id = None
-                if partner_name:
-                    cache_key = normalize_name(partner_name)
-                    if cache_key in partners_cache:
-                        partner_id = partners_cache[cache_key]
-                    else:
-                        existing = await db.partners.find_one({
-                            "name": {"$regex": f"^{partner_name}$", "$options": "i"}
-                        }, {"_id": 0, "id": 1})
-                        
-                        if existing:
-                            partner_id = existing["id"]
-                            result.partners_updated += 1
-                        else:
-                            partner_id = str(uuid.uuid4())
-                            await db.partners.insert_one({
-                                "id": partner_id,
-                                "name": partner_name,
-                                "ruc": ruc or "",
-                                "email": "", "phone": "", "address": "",
-                                "bank_details": {"bank_name": "", "account_type": "", "account_number": "", "swift_code": ""},
-                                "documents": [], "status": "active",
-                                "created_at": now, "updated_at": now
-                            })
-                            result.partners_created += 1
-                        
-                        partners_cache[cache_key] = partner_id
-                
-                # Create or get Artist
-                artist_id = None
-                if artist_name:
-                    cache_key = normalize_name(artist_name)
-                    if cache_key in artists_cache:
-                        artist_id = artists_cache[cache_key]
-                    else:
-                        existing = await db.artists.find_one({
-                            "name": {"$regex": f"^{artist_name}$", "$options": "i"}
-                        }, {"_id": 0, "id": 1})
-                        
-                        if existing:
-                            artist_id = existing["id"]
-                            result.artists_updated += 1
-                        else:
-                            artist_id = str(uuid.uuid4())
-                            await db.artists.insert_one({
-                                "id": artist_id,
-                                "name": artist_name,
-                                "biography": "", "country": "",
-                                "genres": [genre] if genre else [],
-                                "status": "active",
-                                "created_at": now, "updated_at": now
-                            })
-                            result.artists_created += 1
-                        
-                        artists_cache[cache_key] = artist_id
-                
-                # Create or get Catalog
-                catalog_id = None
-                if catalog_name and partner_id:
-                    cache_key = f"{normalize_name(catalog_name)}_{partner_id}"
-                    if cache_key in catalogs_cache:
-                        catalog_id = catalogs_cache[cache_key]
-                    else:
-                        existing = await db.catalogs.find_one({
-                            "name": {"$regex": f"^{catalog_name}$", "$options": "i"},
-                            "partner_id": partner_id
-                        }, {"_id": 0, "id": 1})
-                        
-                        if existing:
-                            catalog_id = existing["id"]
-                            result.catalogs_updated += 1
-                        else:
-                            catalog_id = str(uuid.uuid4())
-                            await db.catalogs.insert_one({
-                                "id": catalog_id,
-                                "name": catalog_name,
-                                "partner_id": partner_id,
-                                "description": "", "status": "active",
-                                "created_at": now, "updated_at": now
-                            })
-                            result.catalogs_created += 1
-                        
-                        catalogs_cache[cache_key] = catalog_id
-                
-                # Create Phonogram
-                if title and artist_id and catalog_id:
-                    # Check if phonogram exists by ISRC or title+artist
-                    existing = None
-                    if isrc:
-                        existing = await db.phonograms.find_one({"isrc": isrc}, {"_id": 0, "id": 1})
-                    
-                    if not existing:
-                        existing = await db.phonograms.find_one({
-                            "title": {"$regex": f"^{title}$", "$options": "i"},
-                            "artist_id": artist_id
-                        }, {"_id": 0, "id": 1})
-                    
-                    if existing:
-                        # Update existing
-                        await db.phonograms.update_one(
-                            {"id": existing["id"]},
-                            {"$set": {
-                                "isrc": isrc or existing.get("isrc", ""),
-                                "catalog_id": catalog_id,
-                                "genre": genre,
-                                "duration": duration,
-                                "updated_at": now
-                            }}
-                        )
-                        result.phonograms_updated += 1
-                    else:
-                        # Create new
-                        await db.phonograms.insert_one({
-                            "id": str(uuid.uuid4()),
-                            "title": title,
-                            "artist_id": artist_id,
-                            "artist_name": artist_name,
-                            "isrc": isrc,
-                            "catalog_id": catalog_id,
-                            "duration": duration,
-                            "release_date": "",
-                            "genre": genre,
-                            "status": "active",
-                            "royalty_rate": 1.0,
-                            "created_at": now,
-                            "updated_at": now
-                        })
-                        result.phonograms_created += 1
-                
-            except Exception as e:
-                result.errors.append(f"Fila {row_num}: {str(e)}")
-        
-        if result.errors:
-            result.warnings.append(f"Se procesaron {len(rows)} filas con {len(result.errors)} errores")
-        
-    except Exception as e:
-        result.success = False
-        result.errors.append(f"Error general: {str(e)}")
-    
-    return result
-
-@api_router.get("/import/template")
-async def get_import_template(current_user: dict = Depends(get_current_user)):
-    """Return CSV template for import"""
-    template = "Socio,RUC,Catalogo,Artista,Titulo,ISRC,Genero,Duracion\n"
-    template += "Sony Music,RUC-123456,Catálogo Pop 2024,Artista Ejemplo,Canción Demo,USRC17607839,Pop,3:45\n"
-    return {"template": template, "filename": "template_importacion.csv"}
-
-# ==================== ARTISTS ENDPOINTS ====================
-
-@api_router.get("/artists", response_model=List[ArtistResponse])
-async def get_artists(
-    skip: int = 0, limit: int = 50,
-    current_user: dict = Depends(get_current_user)
-):
-    artists = await db.artists.find({}, {"_id": 0}).skip(skip).limit(limit).to_list(limit)
-    
-    result = []
-    for a in artists:
-        phonograms_count = await db.phonograms.count_documents({"artist_id": a["id"]})
-        catalog_ids = await db.phonograms.distinct("catalog_id", {"artist_id": a["id"]})
-        catalogs_count = len(catalog_ids)
-        
-        # Get partners for this artist
-        partners = []
-        for cat_id in catalog_ids:
-            cat = await db.catalogs.find_one({"id": cat_id}, {"_id": 0, "partner_id": 1})
-            if cat:
-                partner = await db.partners.find_one({"id": cat["partner_id"]}, {"_id": 0, "id": 1, "name": 1})
-                if partner and partner not in partners:
-                    partners.append(partner)
-        
-        result.append(ArtistResponse(
-            **a,
-            catalogs_count=catalogs_count,
-            phonograms_count=phonograms_count,
-            partners=partners
-        ))
-    
-    return result
-
-@api_router.get("/artists/{artist_id}", response_model=ArtistResponse)
-async def get_artist(artist_id: str, current_user: dict = Depends(get_current_user)):
-    artist = await db.artists.find_one({"id": artist_id}, {"_id": 0})
-    if not artist:
-        raise HTTPException(status_code=404, detail="Artist not found")
-    
-    phonograms_count = await db.phonograms.count_documents({"artist_id": artist_id})
-    catalog_ids = await db.phonograms.distinct("catalog_id", {"artist_id": artist_id})
-    
-    partners = []
-    for cat_id in catalog_ids:
-        cat = await db.catalogs.find_one({"id": cat_id}, {"_id": 0, "partner_id": 1})
-        if cat:
-            partner = await db.partners.find_one({"id": cat["partner_id"]}, {"_id": 0, "id": 1, "name": 1})
-            if partner and partner not in partners:
-                partners.append(partner)
-    
-    return ArtistResponse(
-        **artist,
-        catalogs_count=len(catalog_ids),
-        phonograms_count=phonograms_count,
-        partners=partners
-    )
-
-@api_router.get("/artists/{artist_id}/profile")
-async def get_artist_profile(artist_id: str, current_user: dict = Depends(get_current_user)):
-    """Get complete 360 profile for an artist"""
-    artist = await db.artists.find_one({"id": artist_id}, {"_id": 0})
-    if not artist:
-        raise HTTPException(status_code=404, detail="Artist not found")
-    
-    # Get all phonograms
-    phonograms = await db.phonograms.find({"artist_id": artist_id}, {"_id": 0}).to_list(1000)
-    
-    # Get catalogs and partners
-    catalog_ids = list(set([p["catalog_id"] for p in phonograms]))
-    catalogs = []
-    partners_dict = {}
-    
-    for cat_id in catalog_ids:
-        cat = await db.catalogs.find_one({"id": cat_id}, {"_id": 0})
-        if cat:
-            partner = await db.partners.find_one({"id": cat["partner_id"]}, {"_id": 0})
-            if partner:
-                cat["partner_name"] = partner["name"]
-                if partner["id"] not in partners_dict:
-                    partners_dict[partner["id"]] = {
-                        "id": partner["id"],
-                        "name": partner["name"],
-                        "ruc": partner["ruc"],
-                        "catalogs_count": 0,
-                        "phonograms_count": 0
-                    }
-                partners_dict[partner["id"]]["catalogs_count"] += 1
-            catalogs.append(cat)
-    
-    # Count phonograms per partner
-    for p in phonograms:
-        cat = next((c for c in catalogs if c["id"] == p["catalog_id"]), None)
-        if cat and "partner_id" in cat:
-            if cat["partner_id"] in partners_dict:
-                partners_dict[cat["partner_id"]]["phonograms_count"] += 1
-    
-    return {
-        "artist": artist,
-        "phonograms": phonograms,
-        "phonograms_count": len(phonograms),
-        "phonograms_with_isrc": len([p for p in phonograms if p.get("isrc")]),
-        "catalogs": catalogs,
-        "catalogs_count": len(catalogs),
-        "partners": list(partners_dict.values()),
-        "partners_count": len(partners_dict)
-    }
-
-@api_router.post("/artists", response_model=ArtistResponse, status_code=201)
-async def create_artist(artist_data: ArtistCreate, current_user: dict = Depends(get_current_user)):
-    artist_id = str(uuid.uuid4())
-    now = datetime.now(timezone.utc).isoformat()
-    
-    artist_doc = {
-        "id": artist_id,
-        **artist_data.model_dump(),
-        "created_at": now, "updated_at": now
-    }
-    
-    await db.artists.insert_one(artist_doc)
-    return ArtistResponse(**serialize_doc(artist_doc), catalogs_count=0, phonograms_count=0, partners=[])
-
-@api_router.put("/artists/{artist_id}", response_model=ArtistResponse)
-async def update_artist(artist_id: str, update_data: ArtistUpdate, current_user: dict = Depends(get_current_user)):
-    artist = await db.artists.find_one({"id": artist_id})
-    if not artist:
-        raise HTTPException(status_code=404, detail="Artist not found")
-    
-    update_dict = {k: v for k, v in update_data.model_dump().items() if v is not None}
-    if update_dict:
-        update_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
-        await db.artists.update_one({"id": artist_id}, {"$set": update_dict})
-    
-    updated = await db.artists.find_one({"id": artist_id}, {"_id": 0})
-    return ArtistResponse(**updated, catalogs_count=0, phonograms_count=0, partners=[])
-
-@api_router.delete("/artists/{artist_id}")
-async def delete_artist(artist_id: str, current_user: dict = Depends(get_current_user)):
-    result = await db.artists.delete_one({"id": artist_id})
-    if result.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="Artist not found")
-    return {"message": "Artist deleted successfully"}
-
-# ==================== PARTNERS ENDPOINTS ====================
+# ==================== PARTNERS ====================
 
 @api_router.get("/partners", response_model=List[PartnerResponse])
 async def get_partners(
-    skip: int = 0, limit: int = 50, status: Optional[str] = None,
+    skip: int = 0, limit: int = 50,
+    status: Optional[str] = None,
+    person_type: Optional[str] = None,
+    payment_status: Optional[str] = None,
+    search: Optional[str] = None,
     current_user: dict = Depends(get_current_user)
 ):
     query = {}
     if status:
         query["status"] = status
+    if person_type:
+        query["person_type"] = person_type
+    if payment_status:
+        query["payment_status"] = payment_status
+    if search:
+        search_regex = {"$regex": search, "$options": "i"}
+        query["$or"] = [{"name": search_regex}, {"email": search_regex}, {"phone": search_regex}]
     
     partners = await db.partners.find(query, {"_id": 0}).skip(skip).limit(limit).to_list(limit)
     
@@ -918,7 +797,7 @@ async def get_partners(
             **p,
             catalogs_count=catalogs_count,
             phonograms_count=phonograms_count,
-            total_earnings=phonograms_count * 1.0  # Simplified calculation
+            total_earnings=phonograms_count * 1.0
         ))
     
     return result
@@ -933,42 +812,35 @@ async def get_partner(partner_id: str, current_user: dict = Depends(get_current_
     catalog_ids = [c["id"] for c in await db.catalogs.find({"partner_id": partner_id}, {"_id": 0, "id": 1}).to_list(100)]
     phonograms_count = await db.phonograms.count_documents({"catalog_id": {"$in": catalog_ids}}) if catalog_ids else 0
     
-    return PartnerResponse(
-        **partner,
-        catalogs_count=catalogs_count,
-        phonograms_count=phonograms_count,
-        total_earnings=phonograms_count * 1.0
-    )
+    return PartnerResponse(**partner, catalogs_count=catalogs_count, phonograms_count=phonograms_count, total_earnings=phonograms_count * 1.0)
 
 @api_router.get("/partners/{partner_id}/profile")
 async def get_partner_profile(partner_id: str, current_user: dict = Depends(get_current_user)):
-    """Get complete 360 profile for a partner"""
     partner = await db.partners.find_one({"id": partner_id}, {"_id": 0})
     if not partner:
         raise HTTPException(status_code=404, detail="Partner not found")
     
-    # Get catalogs
     catalogs = await db.catalogs.find({"partner_id": partner_id}, {"_id": 0}).to_list(100)
     catalog_ids = [c["id"] for c in catalogs]
     
-    # Get phonograms
     phonograms = await db.phonograms.find({"catalog_id": {"$in": catalog_ids}}, {"_id": 0}).to_list(1000) if catalog_ids else []
     
-    # Get unique artists
     artist_ids = list(set([p["artist_id"] for p in phonograms if p.get("artist_id")]))
     artists = await db.artists.find({"id": {"$in": artist_ids}}, {"_id": 0, "id": 1, "name": 1}).to_list(100) if artist_ids else []
     
-    # Enrich catalogs with counts
     for cat in catalogs:
         cat["phonograms_count"] = len([p for p in phonograms if p["catalog_id"] == cat["id"]])
         cat["artists"] = list(set([p.get("artist_name", "") for p in phonograms if p["catalog_id"] == cat["id"] and p.get("artist_name")]))
+    
+    phonograms_with_isrc = len([p for p in phonograms if p.get("isrc")])
     
     return {
         "partner": partner,
         "catalogs": catalogs,
         "catalogs_count": len(catalogs),
         "phonograms_count": len(phonograms),
-        "phonograms_with_isrc": len([p for p in phonograms if p.get("isrc")]),
+        "phonograms_with_isrc": phonograms_with_isrc,
+        "phonograms_without_isrc": len(phonograms) - phonograms_with_isrc,
         "artists": artists,
         "artists_count": len(artists),
         "total_earnings": len(phonograms) * 1.0,
@@ -980,13 +852,9 @@ async def create_partner(partner_data: PartnerCreate, current_user: dict = Depen
     partner_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
     
-    partner_doc = {
-        "id": partner_id,
-        **partner_data.model_dump(),
-        "created_at": now, "updated_at": now
-    }
-    
+    partner_doc = {"id": partner_id, **partner_data.model_dump(), "created_at": now, "updated_at": now}
     await db.partners.insert_one(partner_doc)
+    
     return PartnerResponse(**serialize_doc(partner_doc), catalogs_count=0, phonograms_count=0, total_earnings=0.0)
 
 @api_router.put("/partners/{partner_id}", response_model=PartnerResponse)
@@ -1008,15 +876,124 @@ async def delete_partner(partner_id: str, current_user: dict = Depends(get_curre
     result = await db.partners.delete_one({"id": partner_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Partner not found")
-    return {"message": "Partner deleted successfully"}
+    return {"message": "Partner deleted"}
 
-# ==================== CATALOGS ENDPOINTS ====================
+# ==================== ARTISTS ====================
+
+@api_router.get("/artists", response_model=List[ArtistResponse])
+async def get_artists(skip: int = 0, limit: int = 50, current_user: dict = Depends(get_current_user)):
+    artists = await db.artists.find({}, {"_id": 0}).skip(skip).limit(limit).to_list(limit)
+    
+    result = []
+    for a in artists:
+        phonograms_count = await db.phonograms.count_documents({"artist_id": a["id"]})
+        catalog_ids = await db.phonograms.distinct("catalog_id", {"artist_id": a["id"]})
+        
+        partners = []
+        for cat_id in catalog_ids:
+            cat = await db.catalogs.find_one({"id": cat_id}, {"_id": 0, "partner_id": 1})
+            if cat:
+                partner = await db.partners.find_one({"id": cat["partner_id"]}, {"_id": 0, "id": 1, "name": 1})
+                if partner and partner not in partners:
+                    partners.append(partner)
+        
+        result.append(ArtistResponse(**a, catalogs_count=len(catalog_ids), phonograms_count=phonograms_count, partners=partners))
+    
+    return result
+
+@api_router.get("/artists/{artist_id}", response_model=ArtistResponse)
+async def get_artist(artist_id: str, current_user: dict = Depends(get_current_user)):
+    artist = await db.artists.find_one({"id": artist_id}, {"_id": 0})
+    if not artist:
+        raise HTTPException(status_code=404, detail="Artist not found")
+    
+    phonograms_count = await db.phonograms.count_documents({"artist_id": artist_id})
+    catalog_ids = await db.phonograms.distinct("catalog_id", {"artist_id": artist_id})
+    
+    partners = []
+    for cat_id in catalog_ids:
+        cat = await db.catalogs.find_one({"id": cat_id}, {"_id": 0, "partner_id": 1})
+        if cat:
+            partner = await db.partners.find_one({"id": cat["partner_id"]}, {"_id": 0, "id": 1, "name": 1})
+            if partner and partner not in partners:
+                partners.append(partner)
+    
+    return ArtistResponse(**artist, catalogs_count=len(catalog_ids), phonograms_count=phonograms_count, partners=partners)
+
+@api_router.get("/artists/{artist_id}/profile")
+async def get_artist_profile(artist_id: str, current_user: dict = Depends(get_current_user)):
+    artist = await db.artists.find_one({"id": artist_id}, {"_id": 0})
+    if not artist:
+        raise HTTPException(status_code=404, detail="Artist not found")
+    
+    phonograms = await db.phonograms.find({"artist_id": artist_id}, {"_id": 0}).to_list(1000)
+    catalog_ids = list(set([p["catalog_id"] for p in phonograms]))
+    
+    catalogs = []
+    partners_dict = {}
+    
+    for cat_id in catalog_ids:
+        cat = await db.catalogs.find_one({"id": cat_id}, {"_id": 0})
+        if cat:
+            partner = await db.partners.find_one({"id": cat["partner_id"]}, {"_id": 0})
+            if partner:
+                cat["partner_name"] = partner["name"]
+                if partner["id"] not in partners_dict:
+                    partners_dict[partner["id"]] = {"id": partner["id"], "name": partner["name"], "ruc": partner["ruc"], "catalogs_count": 0, "phonograms_count": 0}
+                partners_dict[partner["id"]]["catalogs_count"] += 1
+            catalogs.append(cat)
+    
+    for p in phonograms:
+        cat = next((c for c in catalogs if c["id"] == p["catalog_id"]), None)
+        if cat and "partner_id" in cat and cat["partner_id"] in partners_dict:
+            partners_dict[cat["partner_id"]]["phonograms_count"] += 1
+    
+    return {
+        "artist": artist,
+        "phonograms": phonograms,
+        "phonograms_count": len(phonograms),
+        "phonograms_with_isrc": len([p for p in phonograms if p.get("isrc")]),
+        "catalogs": catalogs,
+        "catalogs_count": len(catalogs),
+        "partners": list(partners_dict.values()),
+        "partners_count": len(partners_dict)
+    }
+
+@api_router.post("/artists", response_model=ArtistResponse, status_code=201)
+async def create_artist(artist_data: ArtistCreate, current_user: dict = Depends(get_current_user)):
+    artist_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    
+    artist_doc = {"id": artist_id, **artist_data.model_dump(), "created_at": now, "updated_at": now}
+    await db.artists.insert_one(artist_doc)
+    
+    return ArtistResponse(**serialize_doc(artist_doc), catalogs_count=0, phonograms_count=0, partners=[])
+
+@api_router.put("/artists/{artist_id}", response_model=ArtistResponse)
+async def update_artist(artist_id: str, update_data: ArtistUpdate, current_user: dict = Depends(get_current_user)):
+    artist = await db.artists.find_one({"id": artist_id})
+    if not artist:
+        raise HTTPException(status_code=404, detail="Artist not found")
+    
+    update_dict = {k: v for k, v in update_data.model_dump().items() if v is not None}
+    if update_dict:
+        update_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
+        await db.artists.update_one({"id": artist_id}, {"$set": update_dict})
+    
+    updated = await db.artists.find_one({"id": artist_id}, {"_id": 0})
+    return ArtistResponse(**updated, catalogs_count=0, phonograms_count=0, partners=[])
+
+@api_router.delete("/artists/{artist_id}")
+async def delete_artist(artist_id: str, current_user: dict = Depends(get_current_user)):
+    result = await db.artists.delete_one({"id": artist_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Artist not found")
+    return {"message": "Artist deleted"}
+
+# ==================== CATALOGS ====================
 
 @api_router.get("/catalogs", response_model=List[CatalogResponse])
-async def get_catalogs(
-    skip: int = 0, limit: int = 50, partner_id: Optional[str] = None,
-    current_user: dict = Depends(get_current_user)
-):
+async def get_catalogs(skip: int = 0, limit: int = 50, partner_id: Optional[str] = None, current_user: dict = Depends(get_current_user)):
     query = {}
     if partner_id:
         query["partner_id"] = partner_id
@@ -1026,14 +1003,18 @@ async def get_catalogs(
     result = []
     for c in catalogs:
         partner = await db.partners.find_one({"id": c["partner_id"]}, {"_id": 0, "name": 1})
-        phonograms_count = await db.phonograms.count_documents({"catalog_id": c["id"]})
-        artists = await db.phonograms.distinct("artist_name", {"catalog_id": c["id"]})
+        phonograms = await db.phonograms.find({"catalog_id": c["id"]}, {"_id": 0}).to_list(1000)
+        phonograms_with_isrc = len([p for p in phonograms if p.get("isrc")])
+        artists = list(set([p.get("artist_name", "") for p in phonograms if p.get("artist_name")]))
         
         result.append(CatalogResponse(
             **c,
             partner_name=partner["name"] if partner else "Unknown",
-            phonograms_count=phonograms_count,
-            artists=artists[:10]
+            phonograms_count=len(phonograms),
+            phonograms_with_isrc=phonograms_with_isrc,
+            phonograms_without_isrc=len(phonograms) - phonograms_with_isrc,
+            artists=artists[:10],
+            conflicts=[]
         ))
     
     return result
@@ -1045,14 +1026,18 @@ async def get_catalog(catalog_id: str, current_user: dict = Depends(get_current_
         raise HTTPException(status_code=404, detail="Catalog not found")
     
     partner = await db.partners.find_one({"id": catalog["partner_id"]}, {"_id": 0, "name": 1})
-    phonograms_count = await db.phonograms.count_documents({"catalog_id": catalog_id})
-    artists = await db.phonograms.distinct("artist_name", {"catalog_id": catalog_id})
+    phonograms = await db.phonograms.find({"catalog_id": catalog_id}, {"_id": 0}).to_list(1000)
+    phonograms_with_isrc = len([p for p in phonograms if p.get("isrc")])
+    artists = list(set([p.get("artist_name", "") for p in phonograms if p.get("artist_name")]))
     
     return CatalogResponse(
         **catalog,
         partner_name=partner["name"] if partner else "Unknown",
-        phonograms_count=phonograms_count,
-        artists=artists
+        phonograms_count=len(phonograms),
+        phonograms_with_isrc=phonograms_with_isrc,
+        phonograms_without_isrc=len(phonograms) - phonograms_with_isrc,
+        artists=artists,
+        conflicts=[]
     )
 
 @api_router.post("/catalogs", response_model=CatalogResponse, status_code=201)
@@ -1064,14 +1049,10 @@ async def create_catalog(catalog_data: CatalogCreate, current_user: dict = Depen
     catalog_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
     
-    catalog_doc = {
-        "id": catalog_id,
-        **catalog_data.model_dump(),
-        "created_at": now, "updated_at": now
-    }
-    
+    catalog_doc = {"id": catalog_id, **catalog_data.model_dump(), "created_at": now, "updated_at": now}
     await db.catalogs.insert_one(catalog_doc)
-    return CatalogResponse(**serialize_doc(catalog_doc), partner_name=partner["name"], phonograms_count=0, artists=[])
+    
+    return CatalogResponse(**serialize_doc(catalog_doc), partner_name=partner["name"], phonograms_count=0, phonograms_with_isrc=0, phonograms_without_isrc=0, artists=[], conflicts=[])
 
 @api_router.put("/catalogs/{catalog_id}", response_model=CatalogResponse)
 async def update_catalog(catalog_id: str, update_data: CatalogUpdate, current_user: dict = Depends(get_current_user)):
@@ -1086,24 +1067,22 @@ async def update_catalog(catalog_id: str, update_data: CatalogUpdate, current_us
     
     updated = await db.catalogs.find_one({"id": catalog_id}, {"_id": 0})
     partner = await db.partners.find_one({"id": updated["partner_id"]}, {"_id": 0, "name": 1})
-    return CatalogResponse(**updated, partner_name=partner["name"] if partner else "Unknown", phonograms_count=0, artists=[])
+    return CatalogResponse(**updated, partner_name=partner["name"] if partner else "Unknown", phonograms_count=0, phonograms_with_isrc=0, phonograms_without_isrc=0, artists=[], conflicts=[])
 
 @api_router.delete("/catalogs/{catalog_id}")
 async def delete_catalog(catalog_id: str, current_user: dict = Depends(get_current_user)):
     result = await db.catalogs.delete_one({"id": catalog_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Catalog not found")
-    return {"message": "Catalog deleted successfully"}
+    return {"message": "Catalog deleted"}
 
-# ==================== PHONOGRAMS ENDPOINTS ====================
+# ==================== PHONOGRAMS ====================
 
 @api_router.get("/phonograms", response_model=List[PhonogramResponse])
 async def get_phonograms(
     skip: int = 0, limit: int = 50,
-    catalog_id: Optional[str] = None,
-    partner_id: Optional[str] = None,
-    artist_id: Optional[str] = None,
-    without_isrc: bool = False,
+    catalog_id: Optional[str] = None, partner_id: Optional[str] = None,
+    artist_id: Optional[str] = None, without_isrc: bool = False,
     current_user: dict = Depends(get_current_user)
 ):
     query = {}
@@ -1125,24 +1104,19 @@ async def get_phonograms(
     result = []
     for p in phonograms:
         catalog = await db.catalogs.find_one({"id": p["catalog_id"]}, {"_id": 0, "name": 1, "partner_id": 1})
-        partner_name = ""
-        partner_id_val = ""
+        partner_name, partner_id_val = "", ""
         if catalog:
             partner = await db.partners.find_one({"id": catalog["partner_id"]}, {"_id": 0, "name": 1})
             partner_name = partner["name"] if partner else "Unknown"
             partner_id_val = catalog["partner_id"]
         
-        # Ensure required fields are present for response model
-        phonogram_data = {
+        result.append(PhonogramResponse(
             **p,
-            "artist_id": p.get("artist_id", ""),  # Fallback if missing
-            "catalog_name": catalog["name"] if catalog else "Unknown",
-            "partner_name": partner_name,
-            "partner_id": partner_id_val,
-            "has_valid_isrc": bool(p.get("isrc"))
-        }
-        
-        result.append(PhonogramResponse(**phonogram_data))
+            catalog_name=catalog["name"] if catalog else "Unknown",
+            partner_name=partner_name,
+            partner_id=partner_id_val,
+            has_valid_isrc=bool(p.get("isrc"))
+        ))
     
     return result
 
@@ -1153,53 +1127,13 @@ async def get_phonogram(phonogram_id: str, current_user: dict = Depends(get_curr
         raise HTTPException(status_code=404, detail="Phonogram not found")
     
     catalog = await db.catalogs.find_one({"id": phonogram["catalog_id"]}, {"_id": 0})
-    partner_name = ""
-    partner_id = ""
+    partner_name, partner_id = "", ""
     if catalog:
         partner = await db.partners.find_one({"id": catalog["partner_id"]}, {"_id": 0, "name": 1})
         partner_name = partner["name"] if partner else "Unknown"
         partner_id = catalog["partner_id"]
     
-    phonogram_data = {
-        **phonogram,
-        "artist_id": phonogram.get("artist_id", ""),  # Fallback if missing
-        "catalog_name": catalog["name"] if catalog else "Unknown",
-        "partner_name": partner_name,
-        "partner_id": partner_id,
-        "has_valid_isrc": bool(phonogram.get("isrc"))
-    }
-    
-    return PhonogramResponse(**phonogram_data)
-
-@api_router.get("/phonograms/{phonogram_id}/profile")
-async def get_phonogram_profile(phonogram_id: str, current_user: dict = Depends(get_current_user)):
-    """Get complete 360 profile for a phonogram"""
-    phonogram = await db.phonograms.find_one({"id": phonogram_id}, {"_id": 0})
-    if not phonogram:
-        raise HTTPException(status_code=404, detail="Phonogram not found")
-    
-    # Get artist
-    artist = await db.artists.find_one({"id": phonogram.get("artist_id")}, {"_id": 0}) if phonogram.get("artist_id") else None
-    
-    # Get catalog
-    catalog = await db.catalogs.find_one({"id": phonogram["catalog_id"]}, {"_id": 0})
-    
-    # Get partner
-    partner = await db.partners.find_one({"id": catalog["partner_id"]}, {"_id": 0}) if catalog else None
-    
-    return {
-        "phonogram": phonogram,
-        "artist": artist,
-        "catalog": catalog,
-        "partner": partner,
-        "payment_info": {
-            "pays_to": partner["name"] if partner else "Unknown",
-            "ruc": partner["ruc"] if partner else "",
-            "bank": partner.get("bank_details", {}).get("bank_name", "") if partner else "",
-            "account": partner.get("bank_details", {}).get("account_number", "") if partner else "",
-            "royalty_rate": phonogram.get("royalty_rate", 1.0)
-        }
-    }
+    return PhonogramResponse(**phonogram, catalog_name=catalog["name"] if catalog else "Unknown", partner_name=partner_name, partner_id=partner_id, has_valid_isrc=bool(phonogram.get("isrc")))
 
 @api_router.post("/phonograms", response_model=PhonogramResponse, status_code=201)
 async def create_phonogram(phonogram_data: PhonogramCreate, current_user: dict = Depends(get_current_user)):
@@ -1207,13 +1141,38 @@ async def create_phonogram(phonogram_data: PhonogramCreate, current_user: dict =
     if not catalog:
         raise HTTPException(status_code=400, detail="Catalog not found")
     
+    # Validate ISRC if provided
+    if phonogram_data.isrc:
+        isrc = phonogram_data.isrc.upper().strip()
+        existing = await db.phonograms.find_one({"isrc": isrc}, {"_id": 0})
+        if existing:
+            cat = await db.catalogs.find_one({"id": existing["catalog_id"]}, {"_id": 0, "name": 1, "partner_id": 1})
+            partner = await db.partners.find_one({"id": cat["partner_id"]}, {"_id": 0, "name": 1}) if cat else None
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "ISRC_DUPLICATE",
+                    "message": f"El código ISRC {isrc} ya se encuentra registrado",
+                    "existing_record": {
+                        "id": existing["id"],
+                        "title": existing["title"],
+                        "artist_name": existing.get("artist_name", ""),
+                        "catalog_name": cat["name"] if cat else "",
+                        "partner_name": partner["name"] if partner else "",
+                        "created_at": existing["created_at"]
+                    }
+                }
+            )
+    
     phonogram_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
     
     phonogram_doc = {
         "id": phonogram_id,
         **phonogram_data.model_dump(),
-        "created_at": now, "updated_at": now
+        "isrc": phonogram_data.isrc.upper().strip() if phonogram_data.isrc else "",
+        "created_at": now,
+        "updated_at": now
     }
     
     await db.phonograms.insert_one(phonogram_doc)
@@ -1234,54 +1193,65 @@ async def update_phonogram(phonogram_id: str, update_data: PhonogramUpdate, curr
     if not phonogram:
         raise HTTPException(status_code=404, detail="Phonogram not found")
     
+    # Validate ISRC if being updated
+    if update_data.isrc is not None and update_data.isrc:
+        isrc = update_data.isrc.upper().strip()
+        existing = await db.phonograms.find_one({"isrc": isrc, "id": {"$ne": phonogram_id}}, {"_id": 0})
+        if existing:
+            cat = await db.catalogs.find_one({"id": existing["catalog_id"]}, {"_id": 0, "name": 1, "partner_id": 1})
+            partner = await db.partners.find_one({"id": cat["partner_id"]}, {"_id": 0, "name": 1}) if cat else None
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "ISRC_DUPLICATE",
+                    "message": f"El código ISRC {isrc} ya se encuentra registrado",
+                    "existing_record": {
+                        "id": existing["id"],
+                        "title": existing["title"],
+                        "artist_name": existing.get("artist_name", ""),
+                        "catalog_name": cat["name"] if cat else "",
+                        "partner_name": partner["name"] if partner else "",
+                        "created_at": existing["created_at"]
+                    }
+                }
+            )
+    
     update_dict = {k: v for k, v in update_data.model_dump().items() if v is not None}
+    if "isrc" in update_dict:
+        update_dict["isrc"] = update_dict["isrc"].upper().strip()
     if update_dict:
         update_dict["updated_at"] = datetime.now(timezone.utc).isoformat()
         await db.phonograms.update_one({"id": phonogram_id}, {"$set": update_dict})
     
     updated = await db.phonograms.find_one({"id": phonogram_id}, {"_id": 0})
     catalog = await db.catalogs.find_one({"id": updated["catalog_id"]}, {"_id": 0})
-    partner_name = ""
-    partner_id = ""
+    partner_name, partner_id = "", ""
     if catalog:
         partner = await db.partners.find_one({"id": catalog["partner_id"]}, {"_id": 0, "name": 1})
         partner_name = partner["name"] if partner else "Unknown"
         partner_id = catalog["partner_id"]
     
-    return PhonogramResponse(
-        **updated,
-        catalog_name=catalog["name"] if catalog else "Unknown",
-        partner_name=partner_name,
-        partner_id=partner_id,
-        has_valid_isrc=bool(updated.get("isrc"))
-    )
+    return PhonogramResponse(**updated, catalog_name=catalog["name"] if catalog else "Unknown", partner_name=partner_name, partner_id=partner_id, has_valid_isrc=bool(updated.get("isrc")))
 
 @api_router.delete("/phonograms/{phonogram_id}")
 async def delete_phonogram(phonogram_id: str, current_user: dict = Depends(get_current_user)):
     result = await db.phonograms.delete_one({"id": phonogram_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Phonogram not found")
-    return {"message": "Phonogram deleted successfully"}
+    return {"message": "Phonogram deleted"}
 
-# ==================== REPORTS ENDPOINTS ====================
+# ==================== REPORTS ====================
 
 @api_router.get("/reports/quarterly", response_model=List[QuarterlyReport])
-async def generate_quarterly_report(
-    year: int = Query(...),
-    quarter: int = Query(..., ge=1, le=4),
-    current_user: dict = Depends(get_current_user)
-):
-    """Generate quarterly payment report for all partners"""
+async def generate_quarterly_report(year: int = Query(...), quarter: int = Query(..., ge=1, le=4), current_user: dict = Depends(get_current_user)):
     partners = await db.partners.find({"status": "active"}, {"_id": 0}).to_list(1000)
     
     reports = []
     for partner in partners:
         catalog_ids = [c["id"] for c in await db.catalogs.find({"partner_id": partner["id"]}, {"_id": 0, "id": 1}).to_list(100)]
-        
         if not catalog_ids:
             continue
         
-        # Get phonograms with valid ISRC
         phonograms = await db.phonograms.find({
             "catalog_id": {"$in": catalog_ids},
             "isrc": {"$ne": "", "$exists": True}
@@ -1293,27 +1263,17 @@ async def generate_quarterly_report(
         total_amount = sum([p.get("royalty_rate", 1.0) for p in phonograms])
         
         reports.append(QuarterlyReport(
-            year=year,
-            quarter=quarter,
-            partner_id=partner["id"],
-            partner_name=partner["name"],
-            ruc=partner["ruc"],
+            year=year, quarter=quarter,
+            partner_id=partner["id"], partner_name=partner["name"], ruc=partner["ruc"],
             bank_details=BankDetails(**partner.get("bank_details", {})),
-            phonograms_count=len(phonograms),
-            total_amount=total_amount,
-            phonograms=phonograms[:50]  # Limit for response size
+            phonograms_count=len(phonograms), total_amount=total_amount,
+            phonograms=phonograms[:50]
         ))
     
     return sorted(reports, key=lambda x: x.total_amount, reverse=True)
 
 @api_router.get("/reports/export")
-async def export_report(
-    year: int = Query(...),
-    quarter: int = Query(..., ge=1, le=4),
-    format: str = Query("csv", pattern="^(csv|json)$"),
-    current_user: dict = Depends(get_current_user)
-):
-    """Export quarterly report as CSV or JSON"""
+async def export_report(year: int = Query(...), quarter: int = Query(..., ge=1, le=4), format: str = Query("csv"), current_user: dict = Depends(get_current_user)):
     reports = await generate_quarterly_report(year, quarter, current_user)
     
     if format == "csv":
@@ -1322,34 +1282,175 @@ async def export_report(
         writer.writerow(["Socio", "RUC", "Banco", "Cuenta", "Fonogramas", "Monto Total"])
         
         for r in reports:
-            writer.writerow([
-                r.partner_name,
-                r.ruc,
-                r.bank_details.bank_name,
-                r.bank_details.account_number,
-                r.phonograms_count,
-                f"${r.total_amount:.2f}"
-            ])
+            writer.writerow([r.partner_name, r.ruc, r.bank_details.bank_name, r.bank_details.account_number, r.phonograms_count, f"${r.total_amount:.2f}"])
         
-        return {
-            "format": "csv",
-            "data": output.getvalue(),
-            "filename": f"reporte_Q{quarter}_{year}.csv"
-        }
+        return {"format": "csv", "data": output.getvalue(), "filename": f"reporte_Q{quarter}_{year}.csv"}
     
-    return {
-        "format": "json",
-        "data": [r.model_dump() for r in reports],
-        "filename": f"reporte_Q{quarter}_{year}.json"
-    }
+    return {"format": "json", "data": [r.model_dump() for r in reports], "filename": f"reporte_Q{quarter}_{year}.json"}
 
-# ==================== VALIDATION ENDPOINTS ====================
+# ==================== IMPORT ====================
+
+@api_router.post("/import/excel", response_model=ImportResult)
+async def import_excel(file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
+    result = ImportResult(success=True)
+    
+    try:
+        content = await file.read()
+        
+        if file.filename.endswith('.csv'):
+            text_content = content.decode('utf-8')
+            reader = csv.DictReader(io.StringIO(text_content))
+            rows = list(reader)
+        elif file.filename.endswith(('.xlsx', '.xls')):
+            import openpyxl
+            wb = openpyxl.load_workbook(io.BytesIO(content))
+            ws = wb.active
+            headers = [cell.value for cell in ws[1]]
+            rows = [dict(zip(headers, row)) for row in ws.iter_rows(min_row=2, values_only=True)]
+        else:
+            raise HTTPException(status_code=400, detail="Unsupported file format")
+        
+        header_mapping = {
+            'socio': 'partner_name', 'partner': 'partner_name', 'empresa': 'partner_name',
+            'ruc': 'ruc', 'catalogo': 'catalog_name', 'catalog': 'catalog_name',
+            'artista': 'artist_name', 'artist': 'artist_name',
+            'titulo': 'title', 'title': 'title', 'tema': 'title', 'cancion': 'title',
+            'isrc': 'isrc', 'genero': 'genre', 'genre': 'genre',
+            'duracion': 'duration', 'duration': 'duration',
+            'tipo_persona': 'person_type', 'person_type': 'person_type'
+        }
+        
+        now = datetime.now(timezone.utc).isoformat()
+        partners_cache, artists_cache, catalogs_cache = {}, {}, {}
+        
+        for row_num, row in enumerate(rows, start=2):
+            try:
+                normalized_row = {}
+                for key, value in row.items():
+                    if key is None:
+                        continue
+                    norm_key = header_mapping.get(key.lower().strip(), key.lower().strip())
+                    normalized_row[norm_key] = str(value).strip() if value else ""
+                
+                if not any(normalized_row.values()):
+                    continue
+                
+                partner_name = normalized_row.get('partner_name', '').strip()
+                catalog_name = normalized_row.get('catalog_name', '').strip()
+                artist_name = normalized_row.get('artist_name', '').strip()
+                title = normalized_row.get('title', '').strip()
+                isrc = normalized_row.get('isrc', '').strip().upper()
+                ruc = normalized_row.get('ruc', '').strip()
+                genre = normalized_row.get('genre', '').strip()
+                duration = normalized_row.get('duration', '').strip()
+                person_type = normalized_row.get('person_type', 'juridica').strip().lower()
+                
+                partner_id = None
+                if partner_name:
+                    cache_key = normalize_name(partner_name)
+                    if cache_key in partners_cache:
+                        partner_id = partners_cache[cache_key]
+                    else:
+                        existing = await db.partners.find_one({"name": {"$regex": f"^{partner_name}$", "$options": "i"}}, {"_id": 0, "id": 1})
+                        if existing:
+                            partner_id = existing["id"]
+                            result.partners_updated += 1
+                        else:
+                            partner_id = str(uuid.uuid4())
+                            await db.partners.insert_one({
+                                "id": partner_id, "name": partner_name, "ruc": ruc or "",
+                                "email": "", "phone": "", "address": "",
+                                "person_type": person_type if person_type in ["fisica", "juridica"] else "juridica",
+                                "bank_details": {"bank_name": "", "account_type": "", "account_number": "", "swift_code": ""},
+                                "documents": [], "status": "active", "payment_status": "active",
+                                "created_at": now, "updated_at": now
+                            })
+                            result.partners_created += 1
+                        partners_cache[cache_key] = partner_id
+                
+                artist_id = None
+                if artist_name:
+                    cache_key = normalize_name(artist_name)
+                    if cache_key in artists_cache:
+                        artist_id = artists_cache[cache_key]
+                    else:
+                        existing = await db.artists.find_one({"name": {"$regex": f"^{artist_name}$", "$options": "i"}}, {"_id": 0, "id": 1})
+                        if existing:
+                            artist_id = existing["id"]
+                            result.artists_updated += 1
+                        else:
+                            artist_id = str(uuid.uuid4())
+                            await db.artists.insert_one({
+                                "id": artist_id, "name": artist_name, "biography": "", "country": "",
+                                "genres": [genre] if genre else [], "status": "active",
+                                "created_at": now, "updated_at": now
+                            })
+                            result.artists_created += 1
+                        artists_cache[cache_key] = artist_id
+                
+                catalog_id = None
+                if catalog_name and partner_id:
+                    cache_key = f"{normalize_name(catalog_name)}_{partner_id}"
+                    if cache_key in catalogs_cache:
+                        catalog_id = catalogs_cache[cache_key]
+                    else:
+                        existing = await db.catalogs.find_one({"name": {"$regex": f"^{catalog_name}$", "$options": "i"}, "partner_id": partner_id}, {"_id": 0, "id": 1})
+                        if existing:
+                            catalog_id = existing["id"]
+                            result.catalogs_updated += 1
+                        else:
+                            catalog_id = str(uuid.uuid4())
+                            await db.catalogs.insert_one({
+                                "id": catalog_id, "name": catalog_name, "partner_id": partner_id,
+                                "description": "", "status": "active",
+                                "created_at": now, "updated_at": now
+                            })
+                            result.catalogs_created += 1
+                        catalogs_cache[cache_key] = catalog_id
+                
+                if title and artist_id and catalog_id:
+                    existing = None
+                    if isrc:
+                        existing = await db.phonograms.find_one({"isrc": isrc}, {"_id": 0, "id": 1})
+                    if not existing:
+                        existing = await db.phonograms.find_one({"title": {"$regex": f"^{title}$", "$options": "i"}, "artist_id": artist_id}, {"_id": 0, "id": 1})
+                    
+                    if existing:
+                        await db.phonograms.update_one({"id": existing["id"]}, {"$set": {
+                            "isrc": isrc or existing.get("isrc", ""),
+                            "catalog_id": catalog_id, "genre": genre, "duration": duration, "updated_at": now
+                        }})
+                        result.phonograms_updated += 1
+                    else:
+                        await db.phonograms.insert_one({
+                            "id": str(uuid.uuid4()), "title": title, "artist_id": artist_id, "artist_name": artist_name,
+                            "isrc": isrc, "catalog_id": catalog_id, "duration": duration, "release_date": "",
+                            "genre": genre, "status": "active", "royalty_rate": 1.0,
+                            "declared_in_produce": False, "declaration_date": None,
+                            "created_at": now, "updated_at": now
+                        })
+                        result.phonograms_created += 1
+                
+            except Exception as e:
+                result.errors.append(f"Fila {row_num}: {str(e)}")
+        
+    except Exception as e:
+        result.success = False
+        result.errors.append(f"Error general: {str(e)}")
+    
+    return result
+
+@api_router.get("/import/template")
+async def get_import_template(current_user: dict = Depends(get_current_user)):
+    template = "Socio,RUC,Tipo_Persona,Catalogo,Artista,Titulo,ISRC,Genero,Duracion\n"
+    template += "Sony Music,RUC-123456,Juridica,Catálogo Pop 2024,Artista Ejemplo,Canción Demo,USRC17607839,Pop,3:45\n"
+    return {"template": template, "filename": "template_importacion.csv"}
+
+# ==================== VALIDATION ====================
 
 @api_router.get("/validation/isrc")
 async def validate_isrc_fields(current_user: dict = Depends(get_current_user)):
-    phonograms = await db.phonograms.find({
-        "$or": [{"isrc": ""}, {"isrc": None}, {"isrc": {"$exists": False}}]
-    }, {"_id": 0}).to_list(1000)
+    phonograms = await db.phonograms.find({"$or": [{"isrc": ""}, {"isrc": None}]}, {"_id": 0}).to_list(1000)
     
     result = []
     for p in phonograms:
@@ -1359,22 +1460,16 @@ async def validate_isrc_fields(current_user: dict = Depends(get_current_user)):
             partner = await db.partners.find_one({"id": catalog["partner_id"]}, {"_id": 0, "name": 1})
             partner_name = partner["name"] if partner else "Unknown"
         
-        result.append({
-            **p,
-            "catalog_name": catalog["name"] if catalog else "Unknown",
-            "partner_name": partner_name,
-            "validation_error": "ISRC field is empty or missing"
-        })
+        result.append({**p, "catalog_name": catalog["name"] if catalog else "Unknown", "partner_name": partner_name, "validation_error": "ISRC field is empty"})
     
     return result
 
-# ==================== HEALTH CHECK ====================
+# ==================== HEALTH ====================
 
 @api_router.get("/health")
 async def health_check():
     return {"status": "healthy", "timestamp": datetime.now(timezone.utc).isoformat()}
 
-# Include the router in the main app
 app.include_router(api_router)
 
 app.add_middleware(
