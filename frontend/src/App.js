@@ -20,6 +20,9 @@ import Validation from "./pages/Validation";
 import ImportData from "./pages/ImportData";
 import IntegrityCheck from "./pages/IntegrityCheck";
 import QuarterlyReport from "./pages/QuarterlyReport";
+import SmartReports from "./pages/SmartReports";
+import AlertsCenter from "./pages/AlertsCenter";
+import ReportTemplates from "./pages/ReportTemplates";
 
 // Protected Route Component
 const ProtectedRoute = ({ children }) => {
@@ -196,6 +199,30 @@ function AppRoutes() {
           element={
             <ProtectedRoute>
               <QuarterlyReport />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/smart-reports"
+          element={
+            <ProtectedRoute>
+              <SmartReports />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/alerts"
+          element={
+            <ProtectedRoute>
+              <AlertsCenter />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/templates"
+          element={
+            <ProtectedRoute>
+              <ReportTemplates />
             </ProtectedRoute>
           }
         />
