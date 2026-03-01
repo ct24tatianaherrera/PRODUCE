@@ -63,6 +63,12 @@ const PublicRoute = ({ children }) => {
   return children;
 };
 
+// Chat widget (only when authenticated)
+const AuthenticatedChatbot = () => {
+  const { isAuthenticated } = useAuth();
+  return isAuthenticated ? <ChatbotWidget /> : null;
+};
+
 // Spotlight Provider
 const SpotlightProvider = ({ children }) => {
   const [spotlightOpen, setSpotlightOpen] = useState(false);
