@@ -2074,18 +2074,19 @@ Responde siempre en español y sé conciso pero útil."""
     # Load chat history from DB
     history = await db.chat_history.find({"session_id": session_id}, {"_id": 0}).sort("timestamp", 1).to_list(50)
 
+    # Build history context for the system message if there's history
+    history_context = ""
+    if history:
+        history_context = "\n\nHISTORIAL DE CONVERSACIÓN PREVIA:\n"
+        for h in history[-10:]:  # Last 10 messages
+            role_label = "Usuario" if h["role"] == "user" else "Asistente"
+            history_context += f"{role_label}: {h['content']}\n"
+
     chat = LlmChat(
         api_key=os.environ.get("EMERGENT_LLM_KEY"),
         session_id=session_id,
-        system_message=system_msg
+        system_message=system_msg + history_context
     ).with_model("openai", "gpt-4o-mini")
-
-    # Replay history
-    for h in history:
-        if h["role"] == "user":
-            chat._messages.append({"role": "user", "content": h["content"]})
-        else:
-            chat._messages.append({"role": "assistant", "content": h["content"]})
 
     # If user asks about specific data, enrich context
     enriched_message = data.message
