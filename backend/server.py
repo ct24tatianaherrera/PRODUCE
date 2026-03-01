@@ -174,6 +174,10 @@ class PhonogramBase(BaseModel):
     duration: str = ""
     release_date: str = ""
     genre: str = ""
+    album: str = ""
+    producer: str = ""
+    has_video: bool = False
+    has_audio: bool = False
     status: str = "active"
     royalty_rate: float = 1.0
     declared_in_produce: bool = False
