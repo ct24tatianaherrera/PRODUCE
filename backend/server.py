@@ -1737,6 +1737,381 @@ async def _get_quarterly_data(year: int, quarter: int) -> list:
         })
     return sorted(reports, key=lambda x: x["total_amount"], reverse=True)
 
+# ==================== OBJECT STORAGE ====================
+
+STORAGE_URL = "https://integrations.emergentagent.com/objstore/api/v1/storage"
+EMERGENT_KEY = os.environ.get("EMERGENT_LLM_KEY")
+APP_NAME = "produce-panama"
+_storage_key = None
+
+def init_storage():
+    global _storage_key
+    if _storage_key:
+        return _storage_key
+    resp = requests.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_KEY}, timeout=30)
+    resp.raise_for_status()
+    _storage_key = resp.json()["storage_key"]
+    return _storage_key
+
+def put_object(path: str, data: bytes, content_type: str) -> dict:
+    key = init_storage()
+    resp = requests.put(
+        f"{STORAGE_URL}/objects/{path}",
+        headers={"X-Storage-Key": key, "Content-Type": content_type},
+        data=data, timeout=120
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+def get_object(path: str):
+    key = init_storage()
+    resp = requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
+    resp.raise_for_status()
+    return resp.content, resp.headers.get("Content-Type", "application/octet-stream")
+
+@api_router.post("/upload")
+async def upload_file(file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
+    ext = file.filename.split(".")[-1] if "." in file.filename else "bin"
+    path = f"{APP_NAME}/uploads/{uuid.uuid4()}.{ext}"
+    data = await file.read()
+    result = put_object(path, data, file.content_type or "application/octet-stream")
+    file_record = {
+        "id": str(uuid.uuid4()), "storage_path": result["path"],
+        "original_filename": file.filename, "content_type": file.content_type,
+        "size": result.get("size", len(data)), "is_deleted": False,
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.files.insert_one(file_record)
+    del file_record["_id"]
+    return file_record
+
+@api_router.get("/files/{path:path}")
+async def download_file(path: str, auth: str = Query(None), authorization: str = Header(None)):
+    record = await db.files.find_one({"storage_path": path, "is_deleted": False})
+    if not record:
+        raise HTTPException(status_code=404, detail="File not found")
+    data, content_type = get_object(path)
+    return Response(content=data, media_type=record.get("content_type", content_type))
+
+# ==================== IMPORT MODES ====================
+
+@api_router.post("/import/socios")
+async def import_socios(file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
+    """Import partners and catalogs from CSV/Excel (SOCIOS format)"""
+    result = {"success": True, "partners_created": 0, "partners_updated": 0, "catalogs_created": 0, "errors": []}
+    try:
+        content = await file.read()
+        rows = []
+        if file.filename.endswith('.csv'):
+            text = content.decode('utf-8-sig')
+            # Detect delimiter
+            first_line = text.split('\n')[0]
+            delimiter = ';' if ';' in first_line else ','
+            reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+            headers_raw = next(reader)
+            for row in reader:
+                if row and row[0].strip():
+                    rows.append(dict(zip(headers_raw, row)))
+        else:
+            import openpyxl
+            wb = openpyxl.load_workbook(io.BytesIO(content))
+            ws = wb.active
+            headers_raw = [str(c.value).strip() if c.value else f"col{i}" for i, c in enumerate(ws[1])]
+            for row in ws.iter_rows(min_row=2, values_only=True):
+                if row and row[0]:
+                    rows.append(dict(zip(headers_raw, [str(v).strip() if v else '' for v in row])))
+
+        now = datetime.now(timezone.utc).isoformat()
+        for i, row in enumerate(rows):
+            try:
+                # Get partner name from first column
+                vals = list(row.values())
+                partner_name = vals[0].strip() if vals else ''
+                catalog_name = vals[1].strip() if len(vals) > 1 else ''
+                if not partner_name:
+                    continue
+
+                # Check if partner exists
+                existing = await db.partners.find_one({"name": {"$regex": f"^{re.escape(partner_name)}$", "$options": "i"}}, {"_id": 0, "id": 1})
+                if existing:
+                    partner_id = existing["id"]
+                    result["partners_updated"] += 1
+                else:
+                    partner_id = str(uuid.uuid4())
+                    await db.partners.insert_one({
+                        "id": partner_id, "name": partner_name, "ruc": "", "email": "", "phone": "",
+                        "address": "", "person_type": "juridica", "status": "active", "payment_status": "active",
+                        "bank_details": {"bank_name": "", "account_type": "", "account_number": "", "swift_code": ""},
+                        "documents": [], "created_at": now, "updated_at": now
+                    })
+                    result["partners_created"] += 1
+
+                if catalog_name:
+                    cat_clean = re.sub(r'\.xlsx?$', '', catalog_name, flags=re.IGNORECASE).strip()
+                    existing_cat = await db.catalogs.find_one({"partner_id": partner_id, "name": {"$regex": f"^{re.escape(cat_clean)}$", "$options": "i"}}, {"_id": 0})
+                    if not existing_cat:
+                        await db.catalogs.insert_one({
+                            "id": str(uuid.uuid4()), "name": cat_clean, "partner_id": partner_id,
+                            "description": "", "status": "active", "created_at": now, "updated_at": now
+                        })
+                        result["catalogs_created"] += 1
+            except Exception as e:
+                result["errors"].append(f"Fila {i+2}: {str(e)}")
+
+    except Exception as e:
+        result["success"] = False
+        result["errors"].append(f"Error: {str(e)}")
+    return result
+
+@api_router.post("/import/temas")
+async def import_temas(file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
+    """Import phonograms from Excel (TEMAS format: TEMA, INTERPRETE, PRODUCTOR, FECHA, ..., ISRC, COMPAÑIAS)"""
+    result = {"success": True, "phonograms_created": 0, "phonograms_updated": 0, "artists_created": 0, "errors": []}
+    try:
+        content = await file.read()
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True)
+        ws = wb.active
+
+        # Find header row
+        header_row_idx = 1
+        for row in ws.iter_rows(min_row=1, max_row=5, values_only=True):
+            vals = [str(v).upper().strip() if v else '' for v in row]
+            if 'TEMA' in vals or 'TITULO' in vals:
+                break
+            header_row_idx += 1
+
+        headers = []
+        for cell_val in list(ws.iter_rows(min_row=header_row_idx, max_row=header_row_idx, values_only=True))[0]:
+            headers.append(str(cell_val).upper().strip() if cell_val else '')
+
+        # Map columns
+        col_map = {}
+        for i, h in enumerate(headers):
+            if h in ('TEMA', 'TITULO', 'TITLE'):
+                col_map['title'] = i
+            elif h in ('INTERPRETE', 'ARTISTA', 'ARTIST'):
+                col_map['artist'] = i
+            elif h in ('PRODUCTOR MU', 'PRODUCTOR', 'PRODUCER'):
+                col_map['producer'] = i
+            elif h in ('ISRC',):
+                col_map['isrc'] = i
+            elif h in ('COMPAÑIAS', 'COMPAÑIA', 'COMPANY', 'SOCIO'):
+                col_map['company'] = i
+            elif h in ('ALBUM', 'ÁLBUM'):
+                col_map['album'] = i
+            elif h in ('FECHA', 'DATE'):
+                col_map['date'] = i
+            elif h in ('VIDEO',):
+                col_map['video'] = i
+            elif h in ('AUDIO',):
+                col_map['audio'] = i
+
+        now = datetime.now(timezone.utc).isoformat()
+        partners_cache = {}
+        artists_cache = {}
+        catalogs_cache = {}
+
+        for row in ws.iter_rows(min_row=header_row_idx + 1, values_only=True):
+            try:
+                title = str(row[col_map.get('title', 0)]).strip() if col_map.get('title') is not None and row[col_map['title']] else ''
+                if not title or title == 'None':
+                    continue
+
+                artist_name = str(row[col_map.get('artist', 1)]).strip() if col_map.get('artist') is not None and row[col_map['artist']] else ''
+                isrc = str(row[col_map.get('isrc', 8)]).strip().upper() if col_map.get('isrc') is not None and row[col_map['isrc']] else ''
+                company = str(row[col_map.get('company', 9)]).strip() if col_map.get('company') is not None and row[col_map['company']] else ''
+                producer = str(row[col_map.get('producer', 2)]).strip() if col_map.get('producer') is not None and row[col_map['producer']] else ''
+                album = str(row[col_map.get('album', 7)]).strip() if col_map.get('album') is not None and row[col_map['album']] else ''
+
+                if isrc == 'NONE':
+                    isrc = ''
+
+                # Find partner
+                comp_norm = company.upper().strip()
+                if comp_norm not in partners_cache:
+                    p = await db.partners.find_one({"name": {"$regex": f"^{re.escape(company)}$", "$options": "i"}}, {"_id": 0, "id": 1})
+                    partners_cache[comp_norm] = p["id"] if p else None
+                partner_id = partners_cache.get(comp_norm)
+
+                if not partner_id:
+                    continue
+
+                # Get catalog
+                if partner_id not in catalogs_cache:
+                    cat = await db.catalogs.find_one({"partner_id": partner_id}, {"_id": 0, "id": 1})
+                    catalogs_cache[partner_id] = cat["id"] if cat else None
+                catalog_id = catalogs_cache.get(partner_id)
+                if not catalog_id:
+                    continue
+
+                # Find/create artist
+                artist_id = ''
+                if artist_name:
+                    art_norm = artist_name.upper().strip()
+                    if art_norm not in artists_cache:
+                        a = await db.artists.find_one({"name": {"$regex": f"^{re.escape(artist_name)}$", "$options": "i"}}, {"_id": 0, "id": 1})
+                        if a:
+                            artists_cache[art_norm] = a["id"]
+                        else:
+                            new_id = str(uuid.uuid4())
+                            await db.artists.insert_one({
+                                "id": new_id, "name": artist_name, "biography": "", "country": "Panamá",
+                                "genres": [], "status": "active", "photo_url": "", "audio_links": [], "video_links": [],
+                                "created_at": now, "updated_at": now
+                            })
+                            artists_cache[art_norm] = new_id
+                            result["artists_created"] += 1
+                    artist_id = artists_cache.get(art_norm, '')
+
+                # Check duplicate
+                existing = None
+                if isrc:
+                    existing = await db.phonograms.find_one({"isrc": isrc, "catalog_id": catalog_id}, {"_id": 0, "id": 1})
+                if not existing:
+                    existing = await db.phonograms.find_one({"title": {"$regex": f"^{re.escape(title)}$", "$options": "i"}, "artist_id": artist_id, "catalog_id": catalog_id}, {"_id": 0, "id": 1})
+
+                if existing:
+                    result["phonograms_updated"] += 1
+                else:
+                    await db.phonograms.insert_one({
+                        "id": str(uuid.uuid4()), "title": title, "artist_id": artist_id,
+                        "artist_name": artist_name, "isrc": isrc, "catalog_id": catalog_id,
+                        "duration": "", "release_date": "", "genre": "", "album": album,
+                        "producer": producer, "has_video": False, "has_audio": False,
+                        "status": "active", "royalty_rate": 1.0,
+                        "declared_in_produce": bool(isrc), "declaration_date": None,
+                        "created_at": now, "updated_at": now
+                    })
+                    result["phonograms_created"] += 1
+            except Exception as e:
+                result["errors"].append(str(e)[:100])
+                if len(result["errors"]) > 50:
+                    break
+
+    except Exception as e:
+        result["success"] = False
+        result["errors"].append(f"Error: {str(e)}")
+    return result
+
+# ==================== EXPORT EXCEL ====================
+
+@api_router.get("/export/{entity}")
+async def export_entity(entity: str, format: str = Query("csv"), current_user: dict = Depends(get_current_user)):
+    if entity == "partners":
+        items = await db.partners.find({}, {"_id": 0}).to_list(10000)
+        headers = ["Nombre", "RUC", "Tipo", "Estado", "Teléfono", "Email", "Dirección", "Banco", "Cuenta"]
+        rows = []
+        for p in items:
+            bd = p.get("bank_details", {})
+            rows.append([p["name"], p.get("ruc",""), p.get("person_type",""), p.get("status",""),
+                        p.get("phone",""), p.get("email",""), p.get("address",""),
+                        bd.get("bank_name",""), bd.get("account_number","")])
+    elif entity == "phonograms":
+        items = await db.phonograms.find({}, {"_id": 0}).to_list(50000)
+        headers = ["Título", "Artista", "ISRC", "Álbum", "Productor", "Estado"]
+        rows = [[p["title"], p.get("artist_name",""), p.get("isrc",""), p.get("album",""), p.get("producer",""), p.get("status","")] for p in items]
+    elif entity == "artists":
+        items = await db.artists.find({}, {"_id": 0}).to_list(10000)
+        headers = ["Nombre", "País", "Géneros", "Estado"]
+        rows = [[a["name"], a.get("country",""), ", ".join(a.get("genres",[])), a.get("status","")] for a in items]
+    elif entity == "catalogs":
+        items = await db.catalogs.find({}, {"_id": 0}).to_list(10000)
+        headers = ["Nombre", "Estado"]
+        rows = [[c["name"], c.get("status","")] for c in items]
+    else:
+        raise HTTPException(status_code=400, detail="Invalid entity")
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(headers)
+    writer.writerows(rows)
+    content = output.getvalue()
+
+    return StreamingResponse(
+        io.BytesIO(content.encode('utf-8-sig')),
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename={entity}_export.csv"}
+    )
+
+# ==================== CHATBOT ====================
+
+class ChatMessage(BaseModel):
+    message: str
+    session_id: Optional[str] = None
+
+@api_router.post("/chat")
+async def chat_endpoint(data: ChatMessage, current_user: dict = Depends(get_current_user)):
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+
+    session_id = data.session_id or str(uuid.uuid4())
+
+    # Get system context from DB
+    partners_count = await db.partners.count_documents({})
+    artists_count = await db.artists.count_documents({})
+    phonograms_count = await db.phonograms.count_documents({})
+    catalogs_count = await db.catalogs.count_documents({})
+    phonograms_without_isrc = await db.phonograms.count_documents({"$or": [{"isrc": ""}, {"isrc": None}]})
+
+    system_msg = f"""Eres el asistente virtual de PRODUCE (Sociedad Panameña de Productores Fonográficos).
+Tu rol es ayudar a los usuarios internos con consultas sobre la base de datos y operaciones del sistema.
+
+DATOS ACTUALES DEL SISTEMA:
+- {partners_count} Socios registrados
+- {artists_count} Artistas registrados
+- {catalogs_count} Catálogos
+- {phonograms_count} Fonogramas ({phonograms_without_isrc} sin ISRC)
+
+Puedes ayudar con:
+- Consultas sobre socios, artistas, catálogos y fonogramas
+- Explicar funcionalidades del sistema (importación, reportes, validación ISRC)
+- Guiar en procesos de importación de Excel
+- Responder sobre el estado de datos e integridad
+- Sugerir mejores prácticas para gestión de derechos fonográficos
+
+Responde siempre en español y sé conciso pero útil."""
+
+    # Load chat history from DB
+    history = await db.chat_history.find({"session_id": session_id}, {"_id": 0}).sort("timestamp", 1).to_list(50)
+
+    chat = LlmChat(
+        api_key=os.environ.get("EMERGENT_LLM_KEY"),
+        session_id=session_id,
+        system_message=system_msg
+    ).with_model("openai", "gpt-4o-mini")
+
+    # Replay history
+    for h in history:
+        if h["role"] == "user":
+            chat._messages.append({"role": "user", "content": h["content"]})
+        else:
+            chat._messages.append({"role": "assistant", "content": h["content"]})
+
+    # If user asks about specific data, enrich context
+    enriched_message = data.message
+    lower_msg = data.message.lower()
+    if any(kw in lower_msg for kw in ["socio", "partner", "compañia", "empresa"]):
+        sample = await db.partners.find({}, {"_id": 0, "name": 1, "ruc": 1, "status": 1}).to_list(10)
+        enriched_message += f"\n[Contexto: Primeros 10 socios: {[p['name'] for p in sample]}]"
+    elif any(kw in lower_msg for kw in ["artista", "artist", "interprete"]):
+        sample = await db.artists.find({}, {"_id": 0, "name": 1}).to_list(10)
+        enriched_message += f"\n[Contexto: Primeros 10 artistas: {[a['name'] for a in sample]}]"
+
+    user_message = UserMessage(text=enriched_message)
+    response = await chat.send_message(user_message)
+
+    # Save to chat history
+    now = datetime.now(timezone.utc).isoformat()
+    await db.chat_history.insert_one({"session_id": session_id, "role": "user", "content": data.message, "timestamp": now})
+    await db.chat_history.insert_one({"session_id": session_id, "role": "assistant", "content": response, "timestamp": now})
+
+    return {"response": response, "session_id": session_id}
+
+@api_router.get("/chat/history/{session_id}")
+async def get_chat_history(session_id: str, current_user: dict = Depends(get_current_user)):
+    history = await db.chat_history.find({"session_id": session_id}, {"_id": 0}).sort("timestamp", 1).to_list(100)
+    return history
+
 # ==================== HEALTH ====================
 
 @api_router.get("/health")
