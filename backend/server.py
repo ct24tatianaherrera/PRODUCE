@@ -112,6 +112,9 @@ class ArtistBase(BaseModel):
     country: str = ""
     genres: List[str] = Field(default_factory=list)
     status: str = "active"
+    photo_url: str = ""
+    audio_links: List[Dict] = Field(default_factory=list)
+    video_links: List[Dict] = Field(default_factory=list)
 
 class ArtistCreate(ArtistBase):
     pass
@@ -122,6 +125,9 @@ class ArtistUpdate(BaseModel):
     country: Optional[str] = None
     genres: Optional[List[str]] = None
     status: Optional[str] = None
+    photo_url: Optional[str] = None
+    audio_links: Optional[List[Dict]] = None
+    video_links: Optional[List[Dict]] = None
 
 class ArtistResponse(ArtistBase):
     model_config = ConfigDict(extra="ignore")
