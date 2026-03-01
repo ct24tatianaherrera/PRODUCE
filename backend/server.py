@@ -195,6 +195,10 @@ class PhonogramUpdate(BaseModel):
     duration: Optional[str] = None
     release_date: Optional[str] = None
     genre: Optional[str] = None
+    album: Optional[str] = None
+    producer: Optional[str] = None
+    has_video: Optional[bool] = None
+    has_audio: Optional[bool] = None
     status: Optional[str] = None
     royalty_rate: Optional[float] = None
     declared_in_produce: Optional[bool] = None
