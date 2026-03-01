@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import "@/App.css";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { Toaster } from "./components/ui/sonner";
+import ChatbotWidget from "./components/ChatbotWidget";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { LanguageProvider } from "./contexts/LanguageContext";
 import SpotlightSearch from "./components/SpotlightSearch";
