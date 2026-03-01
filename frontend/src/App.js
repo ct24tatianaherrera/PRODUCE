@@ -249,7 +249,7 @@ function App() {
         <BrowserRouter>
           <AppRoutes />
           <Toaster position="top-right" richColors />
-          {isAuthenticated && <ChatbotWidget />}
+          <AuthenticatedChatbot />
         </BrowserRouter>
       </AuthProvider>
     </LanguageProvider>
