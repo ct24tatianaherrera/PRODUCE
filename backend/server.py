@@ -96,6 +96,7 @@ class PartnerUpdate(BaseModel):
     documents: Optional[List[str]] = None
     status: Optional[str] = None
     payment_status: Optional[str] = None
+    photo_url: Optional[str] = None
 
 class PartnerResponse(PartnerBase):
     model_config = ConfigDict(extra="ignore")
@@ -814,7 +815,7 @@ async def universal_search(
 
 # ==================== PARTNERS ====================
 
-@api_router.get("/partners", response_model=List[PartnerResponse])
+@api_router.get("/partners")
 async def get_partners(
     skip: int = 0, limit: int = 50,
     status: Optional[str] = None,
@@ -832,8 +833,9 @@ async def get_partners(
         query["payment_status"] = payment_status
     if search:
         search_regex = {"$regex": search, "$options": "i"}
-        query["$or"] = [{"name": search_regex}, {"email": search_regex}, {"phone": search_regex}]
+        query["$or"] = [{"name": search_regex}, {"email": search_regex}, {"phone": search_regex}, {"ruc": search_regex}]
     
+    total = await db.partners.count_documents(query)
     partners = await db.partners.find(query, {"_id": 0}).skip(skip).limit(limit).to_list(limit)
     
     result = []
@@ -841,15 +843,12 @@ async def get_partners(
         catalogs_count = await db.catalogs.count_documents({"partner_id": p["id"]})
         catalog_ids = [c["id"] for c in await db.catalogs.find({"partner_id": p["id"]}, {"_id": 0, "id": 1}).to_list(100)]
         phonograms_count = await db.phonograms.count_documents({"catalog_id": {"$in": catalog_ids}}) if catalog_ids else 0
-        
-        result.append(PartnerResponse(
-            **p,
-            catalogs_count=catalogs_count,
-            phonograms_count=phonograms_count,
-            total_earnings=phonograms_count * 1.0
-        ))
+        p["catalogs_count"] = catalogs_count
+        p["phonograms_count"] = phonograms_count
+        p["total_earnings"] = phonograms_count * 1.0
+        result.append(p)
     
-    return result
+    return {"items": result, "total": total, "skip": skip, "limit": limit}
 
 @api_router.get("/partners/{partner_id}", response_model=PartnerResponse)
 async def get_partner(partner_id: str, current_user: dict = Depends(get_current_user)):
@@ -883,13 +882,33 @@ async def get_partner_profile(partner_id: str, current_user: dict = Depends(get_
     
     phonograms_with_isrc = len([p for p in phonograms if p.get("isrc")])
     
+    # Aggregate albums
+    album_agg = {}
+    for p in phonograms:
+        album_name = p.get("album", "") or "Sin Album"
+        if album_name not in album_agg:
+            album_agg[album_name] = {"name": album_name, "count": 0, "with_isrc": 0, "without_isrc": 0}
+        album_agg[album_name]["count"] += 1
+        if p.get("isrc"):
+            album_agg[album_name]["with_isrc"] += 1
+        else:
+            album_agg[album_name]["without_isrc"] += 1
+    albums = sorted(album_agg.values(), key=lambda x: x["count"], reverse=True)
+
+    # Add catalog names to phonograms
+    catalogs_dict = {c["id"]: c["name"] for c in catalogs}
+    for p in phonograms:
+        p["catalog_name"] = catalogs_dict.get(p.get("catalog_id"), "")
+
     return {
         "partner": partner,
         "catalogs": catalogs,
         "catalogs_count": len(catalogs),
+        "phonograms": phonograms[:500],
         "phonograms_count": len(phonograms),
         "phonograms_with_isrc": phonograms_with_isrc,
         "phonograms_without_isrc": len(phonograms) - phonograms_with_isrc,
+        "albums": albums,
         "artists": artists,
         "artists_count": len(artists),
         "total_earnings": len(phonograms) * 1.0,
@@ -1041,32 +1060,73 @@ async def delete_artist(artist_id: str, current_user: dict = Depends(get_current
 
 # ==================== CATALOGS ====================
 
-@api_router.get("/catalogs", response_model=List[CatalogResponse])
-async def get_catalogs(skip: int = 0, limit: int = 50, partner_id: Optional[str] = None, current_user: dict = Depends(get_current_user)):
+@api_router.get("/catalogs")
+async def get_catalogs(skip: int = 0, limit: int = 50, partner_id: Optional[str] = None, search: Optional[str] = None, current_user: dict = Depends(get_current_user)):
     query = {}
     if partner_id:
         query["partner_id"] = partner_id
+    if search:
+        sr = {"$regex": search, "$options": "i"}
+        query["name"] = sr
     
+    total = await db.catalogs.count_documents(query)
     catalogs = await db.catalogs.find(query, {"_id": 0}).skip(skip).limit(limit).to_list(limit)
     
     result = []
     for c in catalogs:
         partner = await db.partners.find_one({"id": c["partner_id"]}, {"_id": 0, "name": 1})
-        phonograms = await db.phonograms.find({"catalog_id": c["id"]}, {"_id": 0}).to_list(1000)
+        phonograms = await db.phonograms.find({"catalog_id": c["id"]}, {"_id": 0, "isrc": 1, "artist_name": 1}).to_list(10000)
         phonograms_with_isrc = len([p for p in phonograms if p.get("isrc")])
         artists = list(set([p.get("artist_name", "") for p in phonograms if p.get("artist_name")]))
         
-        result.append(CatalogResponse(
-            **c,
-            partner_name=partner["name"] if partner else "Unknown",
-            phonograms_count=len(phonograms),
-            phonograms_with_isrc=phonograms_with_isrc,
-            phonograms_without_isrc=len(phonograms) - phonograms_with_isrc,
-            artists=artists[:10],
-            conflicts=[]
-        ))
+        c["partner_name"] = partner["name"] if partner else "Unknown"
+        c["phonograms_count"] = len(phonograms)
+        c["phonograms_with_isrc"] = phonograms_with_isrc
+        c["phonograms_without_isrc"] = len(phonograms) - phonograms_with_isrc
+        c["artists"] = artists[:10]
+        c["conflicts"] = []
+        result.append(c)
     
-    return result
+    return {"items": result, "total": total, "skip": skip, "limit": limit}
+
+@api_router.get("/catalogs/{catalog_id}/detail")
+async def get_catalog_detail(
+    catalog_id: str, skip: int = 0, limit: int = 50,
+    search: Optional[str] = None,
+    current_user: dict = Depends(get_current_user)
+):
+    """Returns catalog in PRODUCE official format (TEMA, INTERPRETE, Productor, Video, Audio, ALBUM, ISRC)"""
+    catalog = await db.catalogs.find_one({"id": catalog_id}, {"_id": 0})
+    if not catalog:
+        raise HTTPException(status_code=404, detail="Catalog not found")
+    
+    partner = await db.partners.find_one({"id": catalog["partner_id"]}, {"_id": 0})
+    
+    query = {"catalog_id": catalog_id}
+    if search:
+        sr = {"$regex": search, "$options": "i"}
+        query["$or"] = [{"title": sr}, {"artist_name": sr}, {"isrc": sr}]
+    
+    total = await db.phonograms.count_documents(query)
+    phonograms = await db.phonograms.find(query, {"_id": 0}).skip(skip).limit(limit).to_list(limit)
+    
+    all_phonograms = await db.phonograms.find({"catalog_id": catalog_id}, {"_id": 0, "isrc": 1, "artist_name": 1}).to_list(50000)
+    with_isrc = len([p for p in all_phonograms if p.get("isrc")])
+    without_isrc = len(all_phonograms) - with_isrc
+    artists = list(set([p.get("artist_name", "") for p in all_phonograms if p.get("artist_name")]))
+    
+    return {
+        "catalog": catalog,
+        "partner": partner,
+        "phonograms": phonograms,
+        "total_phonograms": total,
+        "all_phonograms_count": len(all_phonograms),
+        "phonograms_with_isrc": with_isrc,
+        "phonograms_without_isrc": without_isrc,
+        "artists": artists,
+        "artists_count": len(artists),
+        "skip": skip, "limit": limit
+    }
 
 @api_router.get("/catalogs/{catalog_id}", response_model=CatalogResponse)
 async def get_catalog(catalog_id: str, current_user: dict = Depends(get_current_user)):
@@ -1127,11 +1187,12 @@ async def delete_catalog(catalog_id: str, current_user: dict = Depends(get_curre
 
 # ==================== PHONOGRAMS ====================
 
-@api_router.get("/phonograms", response_model=List[PhonogramResponse])
+@api_router.get("/phonograms")
 async def get_phonograms(
     skip: int = 0, limit: int = 50,
     catalog_id: Optional[str] = None, partner_id: Optional[str] = None,
     artist_id: Optional[str] = None, without_isrc: bool = False,
+    search: Optional[str] = None,
     current_user: dict = Depends(get_current_user)
 ):
     query = {}
@@ -1148,6 +1209,11 @@ async def get_phonograms(
     if without_isrc:
         query["$or"] = [{"isrc": ""}, {"isrc": None}, {"isrc": {"$exists": False}}]
     
+    if search:
+        sr = {"$regex": search, "$options": "i"}
+        query["$or"] = [{"title": sr}, {"artist_name": sr}, {"isrc": sr}]
+    
+    total = await db.phonograms.count_documents(query)
     phonograms = await db.phonograms.find(query, {"_id": 0}).skip(skip).limit(limit).to_list(limit)
     
     result = []
@@ -1159,15 +1225,15 @@ async def get_phonograms(
             partner_name = partner["name"] if partner else "Unknown"
             partner_id_val = catalog["partner_id"]
         
-        result.append(PhonogramResponse(
+        result.append({
             **p,
-            catalog_name=catalog["name"] if catalog else "Unknown",
-            partner_name=partner_name,
-            partner_id=partner_id_val,
-            has_valid_isrc=bool(p.get("isrc"))
-        ))
+            "catalog_name": catalog["name"] if catalog else "Unknown",
+            "partner_name": partner_name,
+            "partner_id": partner_id_val,
+            "has_valid_isrc": bool(p.get("isrc"))
+        })
     
-    return result
+    return {"items": result, "total": total, "skip": skip, "limit": limit}
 
 @api_router.get("/phonograms/{phonogram_id}", response_model=PhonogramResponse)
 async def get_phonogram(phonogram_id: str, current_user: dict = Depends(get_current_user)):
@@ -2112,6 +2178,16 @@ Responde siempre en español y sé conciso pero útil."""
 async def get_chat_history(session_id: str, current_user: dict = Depends(get_current_user)):
     history = await db.chat_history.find({"session_id": session_id}, {"_id": 0}).sort("timestamp", 1).to_list(100)
     return history
+
+# ==================== BRANDING ====================
+
+@api_router.get("/branding/logo")
+async def get_logo():
+    try:
+        data, ct = get_object("produce-panama/branding/logo.png")
+        return Response(content=data, media_type="image/png")
+    except:
+        raise HTTPException(status_code=404, detail="Logo not found")
 
 # ==================== HEALTH ====================
 

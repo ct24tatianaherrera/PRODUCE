@@ -24,6 +24,7 @@ import QuarterlyReport from "./pages/QuarterlyReport";
 import SmartReports from "./pages/SmartReports";
 import AlertsCenter from "./pages/AlertsCenter";
 import ReportTemplates from "./pages/ReportTemplates";
+import CatalogDetail from "./pages/CatalogDetail";
 
 // Protected Route Component
 const ProtectedRoute = ({ children }) => {
@@ -166,6 +167,14 @@ function AppRoutes() {
           element={
             <ProtectedRoute>
               <Catalogs />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/catalogs/:id"
+          element={
+            <ProtectedRoute>
+              <CatalogDetail />
             </ProtectedRoute>
           }
         />
