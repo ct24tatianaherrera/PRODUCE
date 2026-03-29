@@ -678,11 +678,11 @@ async def get_monthly_report(
     ]
     top_partner_ids = await db.phonograms.aggregate(partner_pipeline).to_list(10)
     
-    top_partners = []
-    for p in top_partner_ids:
-        partner = await db.partners.find_one({"id": p["_id"]}, {"_id": 0, "id": 1, "name": 1})
-        if partner:
-            top_partners.append({"id": partner["id"], "name": partner["name"], "phonograms_count": p["count"]})
+    # Batch fetch top partners
+    tp_ids = [p["_id"] for p in top_partner_ids if p["_id"]]
+    tp_list = await db.partners.find({"id": {"$in": tp_ids}}, {"_id": 0, "id": 1, "name": 1}).to_list(10)
+    tp_dict = {p["id"]: p["name"] for p in tp_list}
+    top_partners = [{"id": p["_id"], "name": tp_dict.get(p["_id"], "Unknown"), "phonograms_count": p["count"]} for p in top_partner_ids if p["_id"] in tp_dict]
     
     # Top artists by phonograms
     artist_pipeline = [
@@ -692,12 +692,11 @@ async def get_monthly_report(
     ]
     top_artist_ids = await db.phonograms.aggregate(artist_pipeline).to_list(10)
     
-    top_artists = []
-    for a in top_artist_ids:
-        if a["_id"]:
-            artist = await db.artists.find_one({"id": a["_id"]}, {"_id": 0, "id": 1, "name": 1})
-            if artist:
-                top_artists.append({"id": artist["id"], "name": artist["name"], "phonograms_count": a["count"]})
+    # Batch fetch top artists
+    ta_ids = [a["_id"] for a in top_artist_ids if a["_id"]]
+    ta_list = await db.artists.find({"id": {"$in": ta_ids}}, {"_id": 0, "id": 1, "name": 1}).to_list(10)
+    ta_dict = {a["id"]: a["name"] for a in ta_list}
+    top_artists = [{"id": a["_id"], "name": ta_dict.get(a["_id"], "Unknown"), "phonograms_count": a["count"]} for a in top_artist_ids if a["_id"] in ta_dict]
     
     return MonthlyReport(
         month=month, year=year,
@@ -776,23 +775,34 @@ async def universal_search(
         artists = await db.artists.find({
             "$or": [{"name": search_regex}, {"country": search_regex}]
         }, {"_id": 0}).limit(10).to_list(10)
-        for a in artists:
-            count = await db.phonograms.count_documents({"artist_id": a["id"]})
-            results.append(SearchResult(
-                type="artist", id=a["id"], title=a["name"],
-                subtitle=f"{count} fonogramas",
-                extra_info={"country": a.get("country", "")}
-            ))
+        if artists:
+            # Batch fetch phonogram counts
+            artist_ids_search = [a["id"] for a in artists]
+            count_pipeline = [
+                {"$match": {"artist_id": {"$in": artist_ids_search}}},
+                {"$group": {"_id": "$artist_id", "count": {"$sum": 1}}}
+            ]
+            counts = {r["_id"]: r["count"] for r in await db.phonograms.aggregate(count_pipeline).to_list(100)}
+            for a in artists:
+                results.append(SearchResult(
+                    type="artist", id=a["id"], title=a["name"],
+                    subtitle=f"{counts.get(a['id'], 0)} fonogramas",
+                    extra_info={"country": a.get("country", "")}
+                ))
     
     if not type or type == "catalog":
         catalogs = await db.catalogs.find({"$or": [{"name": search_regex}]}, {"_id": 0}).limit(10).to_list(10)
-        for c in catalogs:
-            partner = await db.partners.find_one({"id": c["partner_id"]}, {"_id": 0, "name": 1})
-            results.append(SearchResult(
-                type="catalog", id=c["id"], title=c["name"],
-                subtitle=f"Socio: {partner['name'] if partner else 'Unknown'}",
-                extra_info={"partner_id": c["partner_id"]}
-            ))
+        if catalogs:
+            # Batch fetch partners for catalogs
+            cat_partner_ids = list(set(c["partner_id"] for c in catalogs))
+            cat_partners = await db.partners.find({"id": {"$in": cat_partner_ids}}, {"_id": 0, "id": 1, "name": 1}).to_list(100)
+            cat_partners_dict = {p["id"]: p["name"] for p in cat_partners}
+            for c in catalogs:
+                results.append(SearchResult(
+                    type="catalog", id=c["id"], title=c["name"],
+                    subtitle=f"Socio: {cat_partners_dict.get(c['partner_id'], 'Unknown')}",
+                    extra_info={"partner_id": c["partner_id"]}
+                ))
     
     if not type or type == "phonogram":
         phonograms = await db.phonograms.find({
@@ -963,26 +973,52 @@ async def delete_partner(partner_id: str, current_user: dict = Depends(get_curre
 
 # ==================== ARTISTS ====================
 
-@api_router.get("/artists", response_model=List[ArtistResponse])
-async def get_artists(skip: int = 0, limit: int = 50, current_user: dict = Depends(get_current_user)):
-    artists = await db.artists.find({}, {"_id": 0}).skip(skip).limit(limit).to_list(limit)
+@api_router.get("/artists")
+async def get_artists(skip: int = 0, limit: int = 50, search: Optional[str] = None, current_user: dict = Depends(get_current_user)):
+    query = {}
+    if search:
+        query["name"] = {"$regex": search, "$options": "i"}
+    
+    total = await db.artists.count_documents(query)
+    artists = await db.artists.find(query, {"_id": 0}).skip(skip).limit(limit).to_list(limit)
+    
+    artist_ids = [a["id"] for a in artists]
+    
+    # Batch: phonogram counts and catalog_ids per artist
+    phono_pipeline = [
+        {"$match": {"artist_id": {"$in": artist_ids}}},
+        {"$group": {"_id": "$artist_id", "count": {"$sum": 1}, "catalog_ids": {"$addToSet": "$catalog_id"}}}
+    ]
+    phono_agg = {r["_id"]: r for r in await db.phonograms.aggregate(phono_pipeline).to_list(1000)}
+    
+    # Batch: all catalog_ids across all artists
+    all_catalog_ids = set()
+    for r in phono_agg.values():
+        all_catalog_ids.update(r["catalog_ids"])
+    
+    catalogs_list = await db.catalogs.find({"id": {"$in": list(all_catalog_ids)}}, {"_id": 0, "id": 1, "partner_id": 1}).to_list(5000)
+    catalogs_dict = {c["id"]: c for c in catalogs_list}
+    
+    # Batch: all partner_ids
+    all_partner_ids = set(c["partner_id"] for c in catalogs_list)
+    partners_list = await db.partners.find({"id": {"$in": list(all_partner_ids)}}, {"_id": 0, "id": 1, "name": 1}).to_list(1000)
+    partners_dict = {p["id"]: p for p in partners_list}
     
     result = []
     for a in artists:
-        phonograms_count = await db.phonograms.count_documents({"artist_id": a["id"]})
-        catalog_ids = await db.phonograms.distinct("catalog_id", {"artist_id": a["id"]})
-        
+        stats = phono_agg.get(a["id"], {"count": 0, "catalog_ids": []})
+        seen_partner_ids = set()
         partners = []
-        for cat_id in catalog_ids:
-            cat = await db.catalogs.find_one({"id": cat_id}, {"_id": 0, "partner_id": 1})
-            if cat:
-                partner = await db.partners.find_one({"id": cat["partner_id"]}, {"_id": 0, "id": 1, "name": 1})
-                if partner and partner not in partners:
-                    partners.append(partner)
-        
-        result.append(ArtistResponse(**a, catalogs_count=len(catalog_ids), phonograms_count=phonograms_count, partners=partners))
+        for cat_id in stats["catalog_ids"]:
+            cat = catalogs_dict.get(cat_id)
+            if cat and cat["partner_id"] not in seen_partner_ids:
+                partner = partners_dict.get(cat["partner_id"])
+                if partner:
+                    partners.append({"id": partner["id"], "name": partner["name"]})
+                    seen_partner_ids.add(cat["partner_id"])
+        result.append({**a, "catalogs_count": len(stats["catalog_ids"]), "phonograms_count": stats["count"], "partners": partners})
     
-    return result
+    return {"items": result, "total": total, "skip": skip, "limit": limit}
 
 @api_router.get("/artists/{artist_id}", response_model=ArtistResponse)
 async def get_artist(artist_id: str, current_user: dict = Depends(get_current_user)):
@@ -993,15 +1029,12 @@ async def get_artist(artist_id: str, current_user: dict = Depends(get_current_us
     phonograms_count = await db.phonograms.count_documents({"artist_id": artist_id})
     catalog_ids = await db.phonograms.distinct("catalog_id", {"artist_id": artist_id})
     
-    partners = []
-    for cat_id in catalog_ids:
-        cat = await db.catalogs.find_one({"id": cat_id}, {"_id": 0, "partner_id": 1})
-        if cat:
-            partner = await db.partners.find_one({"id": cat["partner_id"]}, {"_id": 0, "id": 1, "name": 1})
-            if partner and partner not in partners:
-                partners.append(partner)
+    # Batch fetch catalogs and partners
+    catalogs_list = await db.catalogs.find({"id": {"$in": catalog_ids}}, {"_id": 0, "id": 1, "partner_id": 1}).to_list(500)
+    partner_ids = list(set(c["partner_id"] for c in catalogs_list))
+    partners_list = await db.partners.find({"id": {"$in": partner_ids}}, {"_id": 0, "id": 1, "name": 1}).to_list(500)
     
-    return ArtistResponse(**artist, catalogs_count=len(catalog_ids), phonograms_count=phonograms_count, partners=partners)
+    return ArtistResponse(**artist, catalogs_count=len(catalog_ids), phonograms_count=phonograms_count, partners=partners_list)
 
 @api_router.get("/artists/{artist_id}/profile")
 async def get_artist_profile(artist_id: str, current_user: dict = Depends(get_current_user)):
@@ -1012,22 +1045,25 @@ async def get_artist_profile(artist_id: str, current_user: dict = Depends(get_cu
     phonograms = await db.phonograms.find({"artist_id": artist_id}, {"_id": 0}).to_list(1000)
     catalog_ids = list(set([p["catalog_id"] for p in phonograms]))
     
-    catalogs = []
-    partners_dict = {}
+    # Batch fetch catalogs and partners
+    catalogs = await db.catalogs.find({"id": {"$in": catalog_ids}}, {"_id": 0}).to_list(500)
+    catalogs_dict_by_id = {c["id"]: c for c in catalogs}
     
-    for cat_id in catalog_ids:
-        cat = await db.catalogs.find_one({"id": cat_id}, {"_id": 0})
-        if cat:
-            partner = await db.partners.find_one({"id": cat["partner_id"]}, {"_id": 0})
-            if partner:
-                cat["partner_name"] = partner["name"]
-                if partner["id"] not in partners_dict:
-                    partners_dict[partner["id"]] = {"id": partner["id"], "name": partner["name"], "ruc": partner["ruc"], "catalogs_count": 0, "phonograms_count": 0}
-                partners_dict[partner["id"]]["catalogs_count"] += 1
-            catalogs.append(cat)
+    partner_ids = list(set(c["partner_id"] for c in catalogs))
+    partners_list = await db.partners.find({"id": {"$in": partner_ids}}, {"_id": 0}).to_list(500)
+    partners_by_id = {p["id"]: p for p in partners_list}
+    
+    partners_dict = {}
+    for cat in catalogs:
+        partner = partners_by_id.get(cat["partner_id"])
+        if partner:
+            cat["partner_name"] = partner["name"]
+            if partner["id"] not in partners_dict:
+                partners_dict[partner["id"]] = {"id": partner["id"], "name": partner["name"], "ruc": partner.get("ruc", ""), "catalogs_count": 0, "phonograms_count": 0}
+            partners_dict[partner["id"]]["catalogs_count"] += 1
     
     for p in phonograms:
-        cat = next((c for c in catalogs if c["id"] == p["catalog_id"]), None)
+        cat = catalogs_dict_by_id.get(p["catalog_id"])
         if cat and "partner_id" in cat and cat["partner_id"] in partners_dict:
             partners_dict[cat["partner_id"]]["phonograms_count"] += 1
     
@@ -1139,19 +1175,28 @@ async def get_catalog_detail(
     total = await db.phonograms.count_documents(query)
     phonograms = await db.phonograms.find(query, {"_id": 0}).skip(skip).limit(limit).to_list(limit)
     
-    all_phonograms = await db.phonograms.find({"catalog_id": catalog_id}, {"_id": 0, "isrc": 1, "artist_name": 1}).to_list(50000)
-    with_isrc = len([p for p in all_phonograms if p.get("isrc")])
-    without_isrc = len(all_phonograms) - with_isrc
-    artists = list(set([p.get("artist_name", "") for p in all_phonograms if p.get("artist_name")]))
+    # Use aggregation for stats instead of fetching all documents
+    stats_pipeline = [
+        {"$match": {"catalog_id": catalog_id}},
+        {"$group": {
+            "_id": None,
+            "total": {"$sum": 1},
+            "with_isrc": {"$sum": {"$cond": [{"$and": [{"$ne": ["$isrc", ""]}, {"$ne": ["$isrc", None]}]}, 1, 0]}},
+            "artists": {"$addToSet": "$artist_name"}
+        }}
+    ]
+    stats_result = await db.phonograms.aggregate(stats_pipeline).to_list(1)
+    stats = stats_result[0] if stats_result else {"total": 0, "with_isrc": 0, "artists": []}
+    artists = [a for a in stats.get("artists", []) if a]
     
     return {
         "catalog": catalog,
         "partner": partner,
         "phonograms": phonograms,
         "total_phonograms": total,
-        "all_phonograms_count": len(all_phonograms),
-        "phonograms_with_isrc": with_isrc,
-        "phonograms_without_isrc": without_isrc,
+        "all_phonograms_count": stats["total"],
+        "phonograms_with_isrc": stats["with_isrc"],
+        "phonograms_without_isrc": stats["total"] - stats["with_isrc"],
         "artists": artists,
         "artists_count": len(artists),
         "skip": skip, "limit": limit
@@ -1164,16 +1209,27 @@ async def get_catalog(catalog_id: str, current_user: dict = Depends(get_current_
         raise HTTPException(status_code=404, detail="Catalog not found")
     
     partner = await db.partners.find_one({"id": catalog["partner_id"]}, {"_id": 0, "name": 1})
-    phonograms = await db.phonograms.find({"catalog_id": catalog_id}, {"_id": 0}).to_list(1000)
-    phonograms_with_isrc = len([p for p in phonograms if p.get("isrc")])
-    artists = list(set([p.get("artist_name", "") for p in phonograms if p.get("artist_name")]))
+    
+    # Use aggregation instead of fetching all phonograms
+    stats_pipeline = [
+        {"$match": {"catalog_id": catalog_id}},
+        {"$group": {
+            "_id": None,
+            "total": {"$sum": 1},
+            "with_isrc": {"$sum": {"$cond": [{"$and": [{"$ne": ["$isrc", ""]}, {"$ne": ["$isrc", None]}]}, 1, 0]}},
+            "artists": {"$addToSet": "$artist_name"}
+        }}
+    ]
+    stats_result = await db.phonograms.aggregate(stats_pipeline).to_list(1)
+    stats = stats_result[0] if stats_result else {"total": 0, "with_isrc": 0, "artists": []}
+    artists = [a for a in stats.get("artists", []) if a]
     
     return CatalogResponse(
         **catalog,
         partner_name=partner["name"] if partner else "Unknown",
-        phonograms_count=len(phonograms),
-        phonograms_with_isrc=phonograms_with_isrc,
-        phonograms_without_isrc=len(phonograms) - phonograms_with_isrc,
+        phonograms_count=stats["total"],
+        phonograms_with_isrc=stats["with_isrc"],
+        phonograms_without_isrc=stats["total"] - stats["with_isrc"],
         artists=artists,
         conflicts=[]
     )
@@ -1245,20 +1301,24 @@ async def get_phonograms(
     total = await db.phonograms.count_documents(query)
     phonograms = await db.phonograms.find(query, {"_id": 0}).skip(skip).limit(limit).to_list(limit)
     
+    # Batch fetch catalogs for all phonograms
+    catalog_ids = list(set(p["catalog_id"] for p in phonograms))
+    catalogs_list = await db.catalogs.find({"id": {"$in": catalog_ids}}, {"_id": 0, "id": 1, "name": 1, "partner_id": 1}).to_list(500)
+    catalogs_dict = {c["id"]: c for c in catalogs_list}
+    
+    # Batch fetch partners
+    partner_ids = list(set(c["partner_id"] for c in catalogs_list))
+    partners_list = await db.partners.find({"id": {"$in": partner_ids}}, {"_id": 0, "id": 1, "name": 1}).to_list(500)
+    partners_dict = {p["id"]: p["name"] for p in partners_list}
+    
     result = []
     for p in phonograms:
-        catalog = await db.catalogs.find_one({"id": p["catalog_id"]}, {"_id": 0, "name": 1, "partner_id": 1})
-        partner_name, partner_id_val = "", ""
-        if catalog:
-            partner = await db.partners.find_one({"id": catalog["partner_id"]}, {"_id": 0, "name": 1})
-            partner_name = partner["name"] if partner else "Unknown"
-            partner_id_val = catalog["partner_id"]
-        
+        catalog = catalogs_dict.get(p["catalog_id"], {})
         result.append({
             **p,
-            "catalog_name": catalog["name"] if catalog else "Unknown",
-            "partner_name": partner_name,
-            "partner_id": partner_id_val,
+            "catalog_name": catalog.get("name", "Unknown"),
+            "partner_name": partners_dict.get(catalog.get("partner_id", ""), "Unknown"),
+            "partner_id": catalog.get("partner_id", ""),
             "has_valid_isrc": bool(p.get("isrc"))
         })
     
@@ -1388,33 +1448,14 @@ async def delete_phonogram(phonogram_id: str, current_user: dict = Depends(get_c
 
 @api_router.get("/reports/quarterly", response_model=List[QuarterlyReport])
 async def generate_quarterly_report(year: int = Query(...), quarter: int = Query(..., ge=1, le=4), current_user: dict = Depends(get_current_user)):
-    partners = await db.partners.find({"status": "active"}, {"_id": 0}).to_list(1000)
-    
-    reports = []
-    for partner in partners:
-        catalog_ids = [c["id"] for c in await db.catalogs.find({"partner_id": partner["id"]}, {"_id": 0, "id": 1}).to_list(100)]
-        if not catalog_ids:
-            continue
-        
-        phonograms = await db.phonograms.find({
-            "catalog_id": {"$in": catalog_ids},
-            "isrc": {"$ne": "", "$exists": True}
-        }, {"_id": 0, "id": 1, "title": 1, "artist_name": 1, "isrc": 1, "royalty_rate": 1}).to_list(10000)
-        
-        if not phonograms:
-            continue
-        
-        total_amount = sum([p.get("royalty_rate", 1.0) for p in phonograms])
-        
-        reports.append(QuarterlyReport(
-            year=year, quarter=quarter,
-            partner_id=partner["id"], partner_name=partner["name"], ruc=partner["ruc"],
-            bank_details=BankDetails(**partner.get("bank_details", {})),
-            phonograms_count=len(phonograms), total_amount=total_amount,
-            phonograms=phonograms[:50]
-        ))
-    
-    return sorted(reports, key=lambda x: x.total_amount, reverse=True)
+    reports = await _get_quarterly_data(year, quarter)
+    return [QuarterlyReport(
+        year=year, quarter=quarter,
+        partner_id=r["partner_id"], partner_name=r["partner_name"], ruc=r["ruc"],
+        bank_details=BankDetails(**r.get("bank_details", {})),
+        phonograms_count=r["phonograms_count"], total_amount=r["total_amount"],
+        phonograms=r["phonograms"][:50]
+    ) for r in reports]
 
 @api_router.get("/reports/export")
 async def export_report(year: int = Query(...), quarter: int = Query(..., ge=1, le=4), format: str = Query("csv"), current_user: dict = Depends(get_current_user)):
@@ -1594,17 +1635,27 @@ async def get_import_template(current_user: dict = Depends(get_current_user)):
 
 @api_router.get("/validation/isrc")
 async def validate_isrc_fields(current_user: dict = Depends(get_current_user)):
-    phonograms = await db.phonograms.find({"$or": [{"isrc": ""}, {"isrc": None}]}, {"_id": 0}).to_list(1000)
+    phonograms = await db.phonograms.find({"$or": [{"isrc": ""}, {"isrc": None}]}, {"_id": 0}).limit(1000).to_list(1000)
+    
+    # Batch fetch catalogs
+    catalog_ids = list(set(p["catalog_id"] for p in phonograms))
+    catalogs_list = await db.catalogs.find({"id": {"$in": catalog_ids}}, {"_id": 0, "id": 1, "name": 1, "partner_id": 1}).to_list(500)
+    catalogs_dict = {c["id"]: c for c in catalogs_list}
+    
+    # Batch fetch partners
+    partner_ids = list(set(c["partner_id"] for c in catalogs_list))
+    partners_list = await db.partners.find({"id": {"$in": partner_ids}}, {"_id": 0, "id": 1, "name": 1}).to_list(500)
+    partners_dict = {p["id"]: p["name"] for p in partners_list}
     
     result = []
     for p in phonograms:
-        catalog = await db.catalogs.find_one({"id": p["catalog_id"]}, {"_id": 0, "name": 1, "partner_id": 1})
-        partner_name = ""
-        if catalog:
-            partner = await db.partners.find_one({"id": catalog["partner_id"]}, {"_id": 0, "name": 1})
-            partner_name = partner["name"] if partner else "Unknown"
-        
-        result.append({**p, "catalog_name": catalog["name"] if catalog else "Unknown", "partner_name": partner_name, "validation_error": "ISRC field is empty"})
+        catalog = catalogs_dict.get(p["catalog_id"], {})
+        result.append({
+            **p,
+            "catalog_name": catalog.get("name", "Unknown"),
+            "partner_name": partners_dict.get(catalog.get("partner_id", ""), "Unknown"),
+            "validation_error": "ISRC field is empty"
+        })
     
     return result
 
@@ -1811,25 +1862,58 @@ async def export_report_pdf(
     )
 
 async def _get_quarterly_data(year: int, quarter: int) -> list:
-    partners = await db.partners.find({"status": "active"}, {"_id": 0}).to_list(1000)
+    # Use aggregation pipeline to avoid N+1 queries
+    # Step 1: Get phonograms with ISRC, grouped by catalog_id
+    phono_pipeline = [
+        {"$match": {"isrc": {"$ne": "", "$exists": True}}},
+        {"$group": {
+            "_id": "$catalog_id",
+            "count": {"$sum": 1},
+            "total_amount": {"$sum": {"$ifNull": ["$royalty_rate", 1.0]}},
+            "phonograms": {"$push": {"id": "$id", "title": "$title", "artist_name": "$artist_name", "isrc": "$isrc", "royalty_rate": "$royalty_rate"}}
+        }}
+    ]
+    phono_by_catalog = {r["_id"]: r for r in await db.phonograms.aggregate(phono_pipeline).to_list(10000)}
+    
+    if not phono_by_catalog:
+        return []
+    
+    # Step 2: Get catalogs for those catalog_ids
+    catalog_ids = list(phono_by_catalog.keys())
+    catalogs = await db.catalogs.find({"id": {"$in": catalog_ids}}, {"_id": 0, "id": 1, "partner_id": 1}).to_list(10000)
+    
+    # Group catalogs by partner_id
+    partner_catalogs = {}
+    for c in catalogs:
+        pid = c["partner_id"]
+        if pid not in partner_catalogs:
+            partner_catalogs[pid] = []
+        partner_catalogs[pid].append(c["id"])
+    
+    # Step 3: Batch fetch active partners
+    partners = await db.partners.find({"status": "active", "id": {"$in": list(partner_catalogs.keys())}}, {"_id": 0}).to_list(1000)
+    
     reports = []
     for partner in partners:
-        catalog_ids = [c["id"] for c in await db.catalogs.find({"partner_id": partner["id"]}, {"_id": 0, "id": 1}).to_list(100)]
-        if not catalog_ids:
-            continue
-        phonograms = await db.phonograms.find({
-            "catalog_id": {"$in": catalog_ids},
-            "isrc": {"$ne": "", "$exists": True}
-        }, {"_id": 0, "id": 1, "title": 1, "artist_name": 1, "isrc": 1, "royalty_rate": 1}).to_list(10000)
-        if not phonograms:
-            continue
-        total_amount = sum(p.get("royalty_rate", 1.0) for p in phonograms)
-        reports.append({
-            "partner_id": partner["id"], "partner_name": partner["name"], "ruc": partner["ruc"],
-            "bank_details": partner.get("bank_details", {}),
-            "phonograms_count": len(phonograms), "total_amount": total_amount,
-            "phonograms": phonograms[:50]
-        })
+        cat_ids = partner_catalogs.get(partner["id"], [])
+        total_count = 0
+        total_amount = 0.0
+        all_phonograms = []
+        for cid in cat_ids:
+            data = phono_by_catalog.get(cid)
+            if data:
+                total_count += data["count"]
+                total_amount += data["total_amount"]
+                all_phonograms.extend(data["phonograms"][:50])
+        
+        if total_count > 0:
+            reports.append({
+                "partner_id": partner["id"], "partner_name": partner["name"], "ruc": partner.get("ruc", ""),
+                "bank_details": partner.get("bank_details", {}),
+                "phonograms_count": total_count, "total_amount": total_amount,
+                "phonograms": all_phonograms[:50]
+            })
+    
     return sorted(reports, key=lambda x: x["total_amount"], reverse=True)
 
 # ==================== OBJECT STORAGE ====================

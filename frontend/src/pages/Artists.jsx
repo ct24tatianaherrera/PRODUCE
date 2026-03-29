@@ -27,6 +27,7 @@ const Artists = () => {
   const location = useLocation();
   
   const [artists, setArtists] = useState([]);
+  const [totalArtists, setTotalArtists] = useState(0);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [showModal, setShowModal] = useState(false);
@@ -51,8 +52,10 @@ const Artists = () => {
 
   const fetchArtists = async () => {
     try {
-      const response = await axios.get(`${API_URL}/api/artists`);
-      setArtists(response.data);
+      const response = await axios.get(`${API_URL}/api/artists`, { params: { limit: 500, search: searchQuery || undefined } });
+      const data = response.data;
+      setArtists(data.items || data);
+      setTotalArtists(data.total || (data.items || data).length);
     } catch (error) {
       toast.error('Error al cargar artistas');
     } finally {
@@ -130,10 +133,12 @@ const Artists = () => {
     });
   };
 
-  const filteredArtists = artists.filter(artist =>
-    artist.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (artist.country && artist.country.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+  const filteredArtists = searchQuery
+    ? artists.filter(artist =>
+        artist.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (artist.country && artist.country.toLowerCase().includes(searchQuery.toLowerCase()))
+      )
+    : artists;
 
   if (loading) {
     return (

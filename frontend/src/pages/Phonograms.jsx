@@ -67,7 +67,7 @@ const Phonograms = () => {
         axios.get(`${API_URL}/api/artists?limit=500`)
       ]);
       setCatalogs(catRes.data.items || catRes.data || []);
-      setArtists(artRes.data || []);
+      setArtists(artRes.data.items || artRes.data || []);
     } catch {}
   };
 
