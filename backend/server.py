@@ -1918,7 +1918,7 @@ async def _get_quarterly_data(year: int, quarter: int) -> list:
 
 # ==================== OBJECT STORAGE ====================
 
-STORAGE_URL = "https://integrations.emergentagent.com/objstore/api/v1/storage"
+STORAGE_URL = os.environ.get("STORAGE_URL", "https://integrations.emergentagent.com/objstore/api/v1/storage")
 EMERGENT_KEY = os.environ.get("EMERGENT_LLM_KEY")
 APP_NAME = "produce-panama"
 _storage_key = None
