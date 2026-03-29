@@ -22,13 +22,20 @@ Sistema web de gestión interna para PRODUCE con perfiles multimedia 360°, cat�
 #### Fase 5: Ecosistema Multimedia 360 (Completada Mar 2026)
 - [x] Perfil de Socio 360: Logo PRODUCE + foto socio, datos personales/bancarios completos, sección Albums, Catálogos Vinculados funcionales
 - [x] Vista Detallada Catálogo: Réplica exacta del formato oficial PRODUCE (TEMA, INTERPRETE, PRODUCTOR, ALBUM, VIDEO, AUDIO, ISRC)
-- [x] Paginación server-side en TODAS las tablas (socios, catálogos, fonogramas) - navegación 1-50, 51-100, etc.
+- [x] Paginación server-side en TODAS las tablas (socios, catálogos, fonogramas, artistas) - navegación 1-50, 51-100, etc.
 - [x] Exportar CSV desde cualquier vista/tabla
 - [x] Logo PRODUCE almacenado en object storage y mostrado en perfiles y catálogos
 
+#### Fase 6: Deployment Readiness (Completada 29 Mar 2026)
+- [x] Corrección de 10 endpoints con N+1 queries usando batch fetching y aggregation pipelines
+- [x] JWT Secret parametrizado desde env vars (no hardcoded)
+- [x] Storage URL parametrizada desde env vars
+- [x] .gitignore corregido para no bloquear .env files
+- [x] Deployment Agent: PASS completo, app lista para producción
+
 ### Architecture
 - **Frontend**: React 19 + Shadcn UI + Tailwind CSS
-- **Backend**: FastAPI + MongoDB
+- **Backend**: FastAPI + MongoDB (Motor async driver)
 - **AI**: OpenAI GPT-4o-mini via emergentintegrations
 - **Storage**: Emergent Object Storage (logos, fotos)
 - **PDF**: fpdf2
@@ -42,7 +49,8 @@ Sistema web de gestión interna para PRODUCE con perfiles multimedia 360°, cat�
 - `chat_history`: {session_id, role, content, timestamp}
 
 ### Next Tasks / Backlog
-1. Vista previa de datos antes de confirmar importación Excel
-2. Notificaciones por email para alertas de integridad
-3. Media Center: reproducción de audio embebido
-4. Paginación en artistas
+1. (P1) Media Center: reproductor visual de audio/video embebido en fonogramas
+2. (P2) Perfil de Artista Consolidado: unificar artistas en múltiples catálogos
+3. (P2) Refactorización de server.py (2248 líneas) en módulos separados
+4. Vista previa de datos antes de confirmar importación Excel
+5. Notificaciones por email para alertas de integridad
