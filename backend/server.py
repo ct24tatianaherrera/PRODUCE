@@ -26,7 +26,7 @@ mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-JWT_SECRET = os.environ.get('JWT_SECRET', 'produce-panama-secret-key-2024-secure-32bytes')
+JWT_SECRET = os.environ["JWT_SECRET"]
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRATION_HOURS = 72
 
@@ -445,7 +445,7 @@ async def validate_isrc(isrc: str, exclude_id: Optional[str] = None, current_use
 
 @api_router.get("/conflicts")
 async def get_conflicts(current_user: dict = Depends(get_current_user)):
-    """Get all ISRC and title conflicts"""
+    """Get all ISRC and title conflicts (optimized with batch fetching)"""
     conflicts = []
     
     # Find duplicate ISRCs
@@ -455,35 +455,10 @@ async def get_conflicts(current_user: dict = Depends(get_current_user)):
             "id": "$id", "title": "$title", "artist_name": "$artist_name",
             "catalog_id": "$catalog_id", "created_at": "$created_at"
         }}}},
-        {"$match": {"count": {"$gt": 1}}}
+        {"$match": {"count": {"$gt": 1}}},
+        {"$limit": 50}
     ]
-    
-    isrc_duplicates = await db.phonograms.aggregate(pipeline).to_list(100)
-    
-    for dup in isrc_duplicates:
-        phonograms = dup["phonograms"]
-        for i, p1 in enumerate(phonograms):
-            for p2 in phonograms[i+1:]:
-                cat1 = await db.catalogs.find_one({"id": p1["catalog_id"]}, {"_id": 0, "name": 1, "partner_id": 1})
-                cat2 = await db.catalogs.find_one({"id": p2["catalog_id"]}, {"_id": 0, "name": 1, "partner_id": 1})
-                partner1 = await db.partners.find_one({"id": cat1["partner_id"]}, {"_id": 0, "name": 1}) if cat1 else None
-                partner2 = await db.partners.find_one({"id": cat2["partner_id"]}, {"_id": 0, "name": 1}) if cat2 else None
-                
-                conflicts.append({
-                    "type": "isrc_duplicate",
-                    "isrc": dup["_id"],
-                    "phonogram1": {
-                        "id": p1["id"], "title": p1["title"], "artist": p1.get("artist_name", ""),
-                        "catalog": cat1["name"] if cat1 else "", "partner": partner1["name"] if partner1 else "",
-                        "date": p1["created_at"]
-                    },
-                    "phonogram2": {
-                        "id": p2["id"], "title": p2["title"], "artist": p2.get("artist_name", ""),
-                        "catalog": cat2["name"] if cat2 else "", "partner": partner2["name"] if partner2 else "",
-                        "date": p2["created_at"]
-                    },
-                    "message": f"CONFLICTO: {partner1['name'] if partner1 else 'N/A'} tiene conflicto con {partner2['name'] if partner2 else 'N/A'} en {dup['_id']}"
-                })
+    isrc_duplicates = await db.phonograms.aggregate(pipeline).to_list(50)
     
     # Find duplicate titles with same artist
     title_pipeline = [
@@ -492,38 +467,57 @@ async def get_conflicts(current_user: dict = Depends(get_current_user)):
             "id": "$id", "title": "$title", "artist_name": "$artist_name", "isrc": "$isrc",
             "catalog_id": "$catalog_id", "created_at": "$created_at"
         }}}},
-        {"$match": {"count": {"$gt": 1}}}
+        {"$match": {"count": {"$gt": 1}}},
+        {"$limit": 50}
     ]
+    title_duplicates = await db.phonograms.aggregate(title_pipeline).to_list(50)
     
-    title_duplicates = await db.phonograms.aggregate(title_pipeline).to_list(100)
+    # Batch fetch all catalog_ids and partner_ids
+    all_catalog_ids = set()
+    for dup in isrc_duplicates + title_duplicates:
+        for p in dup["phonograms"]:
+            all_catalog_ids.add(p["catalog_id"])
     
+    catalogs_list = await db.catalogs.find({"id": {"$in": list(all_catalog_ids)}}, {"_id": 0, "id": 1, "name": 1, "partner_id": 1}).to_list(1000)
+    catalogs_dict = {c["id"]: c for c in catalogs_list}
+    
+    all_partner_ids = set(c["partner_id"] for c in catalogs_list)
+    partners_list = await db.partners.find({"id": {"$in": list(all_partner_ids)}}, {"_id": 0, "id": 1, "name": 1}).to_list(1000)
+    partners_dict = {p["id"]: p for p in partners_list}
+    
+    # Process ISRC duplicates
+    for dup in isrc_duplicates:
+        phonograms = dup["phonograms"]
+        if len(phonograms) >= 2:
+            p1, p2 = phonograms[0], phonograms[1]
+            cat1 = catalogs_dict.get(p1["catalog_id"], {})
+            cat2 = catalogs_dict.get(p2["catalog_id"], {})
+            partner1 = partners_dict.get(cat1.get("partner_id", ""), {})
+            partner2 = partners_dict.get(cat2.get("partner_id", ""), {})
+            conflicts.append({
+                "type": "isrc_duplicate", "isrc": dup["_id"],
+                "phonogram1": {"id": p1["id"], "title": p1["title"], "artist": p1.get("artist_name", ""), "catalog": cat1.get("name", ""), "partner": partner1.get("name", ""), "date": p1.get("created_at", "")},
+                "phonogram2": {"id": p2["id"], "title": p2["title"], "artist": p2.get("artist_name", ""), "catalog": cat2.get("name", ""), "partner": partner2.get("name", ""), "date": p2.get("created_at", "")},
+                "message": f"ISRC duplicado {dup['_id']}: {partner1.get('name','N/A')} vs {partner2.get('name','N/A')}"
+            })
+    
+    # Process title duplicates
     for dup in title_duplicates:
         phonograms = dup["phonograms"]
-        for i, p1 in enumerate(phonograms):
-            for p2 in phonograms[i+1:]:
-                if p1.get("isrc") != p2.get("isrc"):  # Different ISRC = potential conflict
-                    cat1 = await db.catalogs.find_one({"id": p1["catalog_id"]}, {"_id": 0, "name": 1, "partner_id": 1})
-                    cat2 = await db.catalogs.find_one({"id": p2["catalog_id"]}, {"_id": 0, "name": 1, "partner_id": 1})
-                    partner1 = await db.partners.find_one({"id": cat1["partner_id"]}, {"_id": 0, "name": 1}) if cat1 else None
-                    partner2 = await db.partners.find_one({"id": cat2["partner_id"]}, {"_id": 0, "name": 1}) if cat2 else None
-                    
-                    if cat1 and cat2 and cat1["partner_id"] != cat2["partner_id"]:
-                        conflicts.append({
-                            "type": "title_duplicate",
-                            "title": p1["title"],
-                            "artist": p1.get("artist_name", ""),
-                            "phonogram1": {
-                                "id": p1["id"], "title": p1["title"], "isrc": p1.get("isrc", ""),
-                                "catalog": cat1["name"] if cat1 else "", "partner": partner1["name"] if partner1 else "",
-                                "date": p1["created_at"]
-                            },
-                            "phonogram2": {
-                                "id": p2["id"], "title": p2["title"], "isrc": p2.get("isrc", ""),
-                                "catalog": cat2["name"] if cat2 else "", "partner": partner2["name"] if partner2 else "",
-                                "date": p2["created_at"]
-                            },
-                            "message": f"CONFLICTO: Mismo tema '{p1['title']}' con diferentes ISRC entre {partner1['name'] if partner1 else 'N/A'} y {partner2['name'] if partner2 else 'N/A'}"
-                        })
+        if len(phonograms) >= 2:
+            p1, p2 = phonograms[0], phonograms[1]
+            if p1.get("isrc") != p2.get("isrc"):
+                cat1 = catalogs_dict.get(p1["catalog_id"], {})
+                cat2 = catalogs_dict.get(p2["catalog_id"], {})
+                if cat1.get("partner_id") != cat2.get("partner_id"):
+                    partner1 = partners_dict.get(cat1.get("partner_id", ""), {})
+                    partner2 = partners_dict.get(cat2.get("partner_id", ""), {})
+                    conflicts.append({
+                        "type": "title_duplicate", "title": p1["title"], "artist": p1.get("artist_name", ""),
+                        "phonogram1": {"id": p1["id"], "title": p1["title"], "isrc": p1.get("isrc", ""), "catalog": cat1.get("name", ""), "partner": partner1.get("name", ""), "date": p1.get("created_at", "")},
+                        "phonogram2": {"id": p2["id"], "title": p2["title"], "isrc": p2.get("isrc", ""), "catalog": cat2.get("name", ""), "partner": partner2.get("name", ""), "date": p2.get("created_at", "")},
+                        "message": f"Mismo tema '{p1['title']}' con ISRCs distintos: {partner1.get('name','N/A')} vs {partner2.get('name','N/A')}"
+                    })
     
     return conflicts
 
@@ -838,14 +832,35 @@ async def get_partners(
     total = await db.partners.count_documents(query)
     partners = await db.partners.find(query, {"_id": 0}).skip(skip).limit(limit).to_list(limit)
     
+    # Batch fetch catalog counts and phonogram counts
+    partner_ids = [p["id"] for p in partners]
+    
+    # Get catalogs grouped by partner
+    cat_pipeline = [
+        {"$match": {"partner_id": {"$in": partner_ids}}},
+        {"$group": {"_id": "$partner_id", "count": {"$sum": 1}, "catalog_ids": {"$push": "$id"}}}
+    ]
+    cat_agg = {r["_id"]: r for r in await db.catalogs.aggregate(cat_pipeline).to_list(500)}
+    
+    # Get all catalog_ids for these partners
+    all_catalog_ids = []
+    for r in cat_agg.values():
+        all_catalog_ids.extend(r["catalog_ids"])
+    
+    # Get phonogram counts grouped by catalog
+    phono_pipeline = [
+        {"$match": {"catalog_id": {"$in": all_catalog_ids}}},
+        {"$group": {"_id": "$catalog_id", "count": {"$sum": 1}}}
+    ]
+    phono_agg = {r["_id"]: r["count"] for r in await db.phonograms.aggregate(phono_pipeline).to_list(10000)}
+    
     result = []
     for p in partners:
-        catalogs_count = await db.catalogs.count_documents({"partner_id": p["id"]})
-        catalog_ids = [c["id"] for c in await db.catalogs.find({"partner_id": p["id"]}, {"_id": 0, "id": 1}).to_list(100)]
-        phonograms_count = await db.phonograms.count_documents({"catalog_id": {"$in": catalog_ids}}) if catalog_ids else 0
-        p["catalogs_count"] = catalogs_count
-        p["phonograms_count"] = phonograms_count
-        p["total_earnings"] = phonograms_count * 1.0
+        cat_data = cat_agg.get(p["id"], {"count": 0, "catalog_ids": []})
+        phono_count = sum(phono_agg.get(cid, 0) for cid in cat_data["catalog_ids"])
+        p["catalogs_count"] = cat_data["count"]
+        p["phonograms_count"] = phono_count
+        p["total_earnings"] = phono_count * 1.0
         result.append(p)
     
     return {"items": result, "total": total, "skip": skip, "limit": limit}
@@ -1072,18 +1087,32 @@ async def get_catalogs(skip: int = 0, limit: int = 50, partner_id: Optional[str]
     total = await db.catalogs.count_documents(query)
     catalogs = await db.catalogs.find(query, {"_id": 0}).skip(skip).limit(limit).to_list(limit)
     
+    # Batch fetch partners
+    partner_ids = list(set(c["partner_id"] for c in catalogs))
+    partners_list = await db.partners.find({"id": {"$in": partner_ids}}, {"_id": 0, "id": 1, "name": 1}).to_list(500)
+    partners_dict = {p["id"]: p["name"] for p in partners_list}
+    
+    # Batch fetch phonogram stats per catalog
+    catalog_ids = [c["id"] for c in catalogs]
+    phono_pipeline = [
+        {"$match": {"catalog_id": {"$in": catalog_ids}}},
+        {"$group": {
+            "_id": "$catalog_id",
+            "total": {"$sum": 1},
+            "with_isrc": {"$sum": {"$cond": [{"$and": [{"$ne": ["$isrc", ""]}, {"$ne": ["$isrc", None]}]}, 1, 0]}},
+            "artists": {"$addToSet": "$artist_name"}
+        }}
+    ]
+    phono_agg = {r["_id"]: r for r in await db.phonograms.aggregate(phono_pipeline).to_list(1000)}
+    
     result = []
     for c in catalogs:
-        partner = await db.partners.find_one({"id": c["partner_id"]}, {"_id": 0, "name": 1})
-        phonograms = await db.phonograms.find({"catalog_id": c["id"]}, {"_id": 0, "isrc": 1, "artist_name": 1}).to_list(10000)
-        phonograms_with_isrc = len([p for p in phonograms if p.get("isrc")])
-        artists = list(set([p.get("artist_name", "") for p in phonograms if p.get("artist_name")]))
-        
-        c["partner_name"] = partner["name"] if partner else "Unknown"
-        c["phonograms_count"] = len(phonograms)
-        c["phonograms_with_isrc"] = phonograms_with_isrc
-        c["phonograms_without_isrc"] = len(phonograms) - phonograms_with_isrc
-        c["artists"] = artists[:10]
+        stats = phono_agg.get(c["id"], {"total": 0, "with_isrc": 0, "artists": []})
+        c["partner_name"] = partners_dict.get(c["partner_id"], "Unknown")
+        c["phonograms_count"] = stats["total"]
+        c["phonograms_with_isrc"] = stats["with_isrc"]
+        c["phonograms_without_isrc"] = stats["total"] - stats["with_isrc"]
+        c["artists"] = [a for a in stats["artists"] if a][:10]
         c["conflicts"] = []
         result.append(c)
     
